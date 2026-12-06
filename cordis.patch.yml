@@ -1,0 +1,7 @@
+# dsh-lite bundle patch
+# Auto-mounts the host plugin and web settings UI when installed via:
+#   dsh plugin --profile web add github:sunclxxx/dsh-lite
+- insert:
+    - id: dsh-lite
+      name: 'dsh-lite'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-lite' && e.options.id !== 'dsh-lite' && !e.disabled)"

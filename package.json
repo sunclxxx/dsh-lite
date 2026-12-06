@@ -1,0 +1,65 @@
+{
+  "name": "dsh-lite",
+  "displayName": "DSH Lite",
+  "version": "1.0.0",
+  "description": "Lightweight Windows WebView2 tray shell & native Windows notifications with inline Allow/Reject approvals for DeepSeek Harness — releases frontend RAM immediately on close while keeping background tasks alive.",
+  "author": "sunclxxx",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sunclxxx/dsh-lite.git"
+  },
+  "homepage": "https://github.com/sunclxxx/dsh-lite#readme",
+  "bugs": {
+    "url": "https://github.com/sunclxxx/dsh-lite/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "windows",
+    "webview2",
+    "tray",
+    "notifications",
+    "lightweight"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "lib/index.js",
+  "bin": {
+    "dsh-lite": "bin/dsh-lite.js"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "files": [
+    "bin",
+    "lib",
+    "native",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test",
+    "start": "node bin/dsh-lite.js"
+  }
+}

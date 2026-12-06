@@ -1,0 +1,8 @@
+node_modules/
+*.log
+*.exe
+*.dll
+*.pdb
+dist/
+.DS_Store
+Thumbs.db
