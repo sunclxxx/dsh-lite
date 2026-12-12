@@ -450,6 +450,32 @@ namespace DshWebDesk
             return AssignProcessToJobObject(_handle, process.Handle);
         }
 
+        // Two DWORD counts followed by an array of pointer-sized process IDs.
+        // Query just our Job, including plug-in helpers and nested children.
+        public int[] GetProcessIds()
+        {
+            for (int capacity = 32; capacity <= 4096; capacity *= 2)
+            {
+                var data = new byte[8 + IntPtr.Size * capacity];
+                if (!QueryInformationJobObject(_handle, 3, data, (uint)data.Length, IntPtr.Zero))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 234) continue; // ERROR_MORE_DATA
+                    throw new Win32Exception(error);
+                }
+                int count = BitConverter.ToInt32(data, 4);
+                if (count < BitConverter.ToInt32(data, 0) || count > capacity) continue;
+                var ids = new int[count];
+                for (int i = 0; i < count; i++)
+                    ids[i] = BitConverter.ToInt32(data, 8 + i * IntPtr.Size);
+                return ids;
+            }
+            throw new InvalidOperationException("Job process list too large.");
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool QueryInformationJobObject(IntPtr job, int type, [Out] byte[] data, uint length, IntPtr returned);
+
         public void Dispose()
         {
             if (_handle != IntPtr.Zero) { CloseHandle(_handle); _handle = IntPtr.Zero; }

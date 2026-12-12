@@ -52,13 +52,18 @@ describe("Windows shortcut ownership", { skip: process.platform !== "win32" }, (
         "$link.TargetPath = $env:ComSpec",
         "$link.Save()",
         "$links = Get-DshWebDeskLinks $folder $exe $shell $true",
-        "if ($links.Owned.Count -or (Get-DshWebDeskWritableLink $links) -eq $other) { throw 'Foreign link was claimed' }",
+        "if ($links.Owned.Count) { throw 'Foreign link was claimed' }",
+        "$blocked = $false",
+        "try { Get-DshWebDeskWritableLink $links } catch { $blocked = $true }",
+        "if (!$blocked) { throw 'Foreign link was not protected' }",
+        "Rename-Item -LiteralPath $other -NewName 'DeepSeek Harness Lite.lnk'",
+        "$other = Join-Path $folder 'DeepSeek Harness Lite.lnk'",
         "$legacy = Join-Path $folder 'DeepSeek Harness (托盘自启).lnk'",
         "$link = $shell.CreateShortcut($legacy)",
         "$link.TargetPath = Join-Path $folder 'dsh-lite/DshLite.exe'",
         "$link.Save()",
         "$links = Get-DshWebDeskLinks $folder $exe $shell $true",
-        "if ($links.Owned -notcontains $legacy -or (Get-DshWebDeskWritableLink $links) -ne (Join-Path $folder 'DSH WebDesk.lnk')) { throw 'Legacy link migration failed' }",
+        "if ($links.Owned -notcontains $legacy -or (Get-DshWebDeskWritableLink $links) -ne (Join-Path $folder 'DeepSeek Harness.lnk')) { throw 'Legacy link migration failed' }",
         "$desk = Join-Path $folder 'DSH Desk.lnk'",
         "$link = $shell.CreateShortcut($desk)",
         "$link.TargetPath = Join-Path $folder 'dsh-desk/DshDesk.exe'",
@@ -184,6 +189,19 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
         t.diagnostic(stdout.trim());
       };
 
+      const notificationMode = process.env.DSH_WEBDESK_TEST_NOTIFICATIONS;
+      if (notificationMode) {
+        await t.test("routes two real Windows notifications to separate fixture approvals", async t => {
+          const { testWindowsNotifications } = await import("./windows-notifications.mjs");
+          const exe = path.join(tmpDir, "ToastProbe.exe");
+          try {
+            execFileSync(cscPath, ["/main:DshWebDesk.ToastProbe", "/out:" + exe, ...probeArgs,
+              path.join(__dirname, "ToastProbe.cs")], { windowsHide: true, encoding: "utf8" });
+          } catch (err) { throw new Error(err.stdout || err.message); }
+          await testWindowsNotifications(t, { home: tmpDshHome, exe, mode: notificationMode });
+        });
+      }
+
       if (process.env.DSH_WEBDESK_TEST_CLI) {
         await t.test("reuses a terminal server and stops only the backend it owns", async (t) => {
           const { testServices } = await import("./real-service.mjs");
@@ -193,7 +211,20 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
           const source = fs.readFileSync(toastPath, "utf8");
           assert.match(source, /InitializeRegistration\(\);/);
           fs.writeFileSync(stub, source.replace("InitializeRegistration();", ""));
-          execFileSync(cscPath, cscArgs.map(a => a === toastPath ? stub : a), { windowsHide: true });
+          // Assert against the production sampler while this test actually owns a DSH job.
+          const metricsPath = path.join(NATIVE_DIR, "TrayMetrics.cs");
+          const metricsStub = path.join(tmpDir, "TestMetrics.cs");
+          const metrics = fs.readFileSync(metricsPath, "utf8");
+          assert.match(metrics, /_memory = result;/);
+          const observed = metrics.replace("_hasActivity = true;",
+            '_hasActivity = true; WriteLog("[PROBE] jobs=" + _activeJobs);');
+          fs.writeFileSync(metricsStub, observed.replace("_memory = result;", `_memory = result;
+                if (_isReady && _bridge == null && _hasActivity && !_partialActivity &&
+                    _activeTurns == 0 && _activeJobs == 0 && WaitingCount == 0 &&
+                    !result.Incomplete && result.Shell > 0 && result.Service > 0 && result.Browser == 0 &&
+                    Array.IndexOf(job, service) >= 0) WriteLog("[PROBE] scoped metrics ready");`));
+          const substitutions = new Map([[toastPath, stub], [metricsPath, metricsStub]]);
+          execFileSync(cscPath, cscArgs.map(a => substitutions.get(a) ?? a), { windowsHide: true });
           await testServices(t, { root: REPO_ROOT, home: tmpDshHome, exe: tmpExe,
             cli: process.env.DSH_WEBDESK_TEST_CLI,
             measure: address => runProbe(address, "real-user-data", ["measure"]) });

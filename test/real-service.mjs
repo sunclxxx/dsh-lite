@@ -28,7 +28,27 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     fs.cpSync(path.join(root, item), path.join(pkg, item), { recursive: true });
   fs.copyFileSync(path.join(root, "cordis.patch.yml"), path.join(profile, "cordis.patch.yml"));
   const marker = path.join(home, "services.txt");
-  fs.appendFileSync(path.join(pkg, "lib", "index.js"),
+  // Register two inert promises in the real job registry of the isolated managed
+  // instance. Short jobs exercise event delivery between reconciliation ticks.
+  const host = path.join(pkg, "lib", "index.js");
+  const plugin = fs.readFileSync(host, "utf8");
+  const hook = 'ctx.inject(["jobs"], jctx => {';
+  assert.ok(plugin.includes(hook));
+  fs.writeFileSync(host, plugin.replace(hook, hook + `
+    if (launchedByWebDesk) {
+      // This empty profile has no agent composition to control unowned jobs.
+      jctx.jobs.attachController("webdesk-test");
+      setTimeout(() => {
+        for (const ms of [500, 1000]) {
+          jctx.jobs.start({
+            kind: "test", label: "WebDesk counter fixture",
+            run: () => ({ done: delay(ms, { status: "completed" }), cancel() {} })
+          });
+        }
+      }, 700);
+    }
+  `));
+  fs.appendFileSync(host,
     '\nimport { appendFileSync as mark } from "node:fs";\nmark(' + JSON.stringify(marker) + ', process.pid+"\\n");\n');
   const pids = () => fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim().split(/\s+/).map(Number) : [];
   const listener = net.createServer();
@@ -93,6 +113,10 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     await until(() => /已就绪|ERROR/.test(log().slice(previous)), "WebDesk did not start its own backend");
     assert.ok(log().slice(previous).includes("已就绪"));
     assert.equal(pids().length, 2);
+    await until(() => log().slice(previous).includes("[PROBE] scoped metrics ready"), "Missing live tray readings");
+    const jobCounts = () => [...log().slice(previous).matchAll(/\[PROBE\] jobs=(\d+)/g)].map(m => m[1]).join("");
+    await until(() => jobCounts().includes("01210"), "Unexpected DSH job counts " + jobCounts());
+    t.diagnostic("Verified the managed PID, private bytes, zero WebViews and DSH job counts 0-1-2-1-0");
     const owned = pids()[1];
     assert.ok(alive(owned));
     signal("--no-open");

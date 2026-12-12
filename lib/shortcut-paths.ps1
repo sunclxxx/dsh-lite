@@ -1,5 +1,5 @@
 ﻿function Get-DshWebDeskLinks($folder, $exe, $shell, [bool]$startup) {
-    $names = @('DSH WebDesk.lnk', 'DSH Desk.lnk', 'DeepSeek Harness.lnk', 'DeepSeek Harness Lite.lnk')
+    $names = @('DeepSeek Harness.lnk', 'DSH WebDesk.lnk', 'DSH Desk.lnk', 'DeepSeek Harness Lite.lnk')
     $runtime = [IO.Path]::GetDirectoryName($exe)
     $targets = @($exe)
     if ([IO.Path]::GetFileName($runtime) -ieq 'dsh-webdesk') {
@@ -25,7 +25,6 @@
 function Get-DshWebDeskWritableLink($links) {
     if (!$links.Preferred) { throw 'Windows shortcut folder is unavailable.' }
     if ((Test-Path -LiteralPath $links.Preferred) -and $links.Owned -notcontains $links.Preferred) {
-        if ($links.Owned.Count) { return $links.Owned[0] }
         throw "Shortcut already in use: $($links.Preferred)"
     }
     return $links.Preferred

@@ -55,6 +55,14 @@ namespace DshWebDesk
         private System.Windows.Forms.Timer _bgLowMemTimer;
         private WebDeskTitleBar _titleBar;
         private WebView2 _webView;
+
+        internal int[] BrowserPids()
+        {
+            if (_webView == null || _webView.IsDisposed || _webView.CoreWebView2 == null) return new int[0];
+            var result = new System.Collections.Generic.List<int>();
+            foreach (var info in _webView.CoreWebView2.Environment.GetProcessInfos()) result.Add(info.ProcessId);
+            return result.ToArray();
+        }
         private WebDeskSplashPanel _splash;
         private bool _lowMemoryTargetActive;
         private IntPtr _hSmallIcon;

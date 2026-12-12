@@ -9,7 +9,7 @@ namespace DshWebDesk
 {
     internal sealed class TrayPopupItem
     {
-        public string Kind; // "header" | "action" | "separator"
+        public string Kind; // "header" | "metrics" | "action" | "separator"
         public string IconKind; // "window" | "hibernate" | "log" | "restart" | "exit"
         public string Label;
         public string Secondary;
@@ -31,6 +31,29 @@ namespace DshWebDesk
         private readonly NeutralPalette _pal;
         private readonly float _dpi;
         private int _hoverIndex = -1;
+        private string[] _readings = { "—", "—", "…" };
+        private string[] _details = { "统计中", "", "", "" };
+        private string _taskSummary = "会话与后台作业";
+
+        public void UpdateMetrics(string status, string state, Color color, string tasks, int waiting,
+            MemorySample memory, bool attached, int turns, int jobs)
+        {
+            var header = _items.Find(item => item.Kind == "header");
+            if (header != null) { header.Label = status; header.Secondary = state; header.DotColor = color; }
+            _readings[0] = tasks;
+            _readings[1] = waiting.ToString();
+            _taskSummary = tasks == "—" ? "正在等待任务状态" : string.Format("会话 {0}  ·  作业 {1}", turns, jobs);
+            if (memory != null)
+            {
+                _readings[2] = (memory.Incomplete || attached ? "≥" : "") + MemorySample.Format(memory.Total);
+                _details[0] = "后端  " + MemorySample.Format(memory.Service);
+                _details[1] = attached ? "外部子进程未计入" : "子进程  " + MemorySample.Format(memory.Helpers);
+                _details[2] = "前端  " + MemorySample.Format(memory.Browser);
+                _details[3] = "托盘  " + MemorySample.Format(memory.Shell);
+            }
+            AccessibleName = status + "  " + _taskSummary + "  待处理 " + waiting + "  内存 " + _readings[2];
+            Invalidate();
+        }
 
         public WebDeskTrayPopup(List<TrayPopupItem> items, bool dark, float dpiOverride = 0f)
         {
@@ -71,12 +94,13 @@ namespace DshWebDesk
 
         private void ComputeLayout()
         {
-            int width = S(218);
+            int width = S(266);
             int y = S(5);
             foreach (var item in _items)
             {
                 int h;
                 if (item.Kind == "header") h = S(28);
+                else if (item.Kind == "metrics") h = S(108);
                 else if (item.Kind == "separator") h = S(9);
                 else h = S(30);
 
@@ -254,6 +278,34 @@ namespace DshWebDesk
                         continue;
                     }
 
+                    if (item.Kind == "metrics")
+                    {
+                        string[] captions = { "运行任务", "待处理", "私有内存" };
+                        int x = padX, w = r.Width - padX * 2;
+                        using (var valueFont = new Font(NativeUi.UiFontName, 15f * _dpi, FontStyle.Bold, GraphicsUnit.Pixel))
+                        {
+                            for (int k = 0; k < 3; k++)
+                            {
+                                int col = x + k * S(70);
+                                int width = k == 2 ? w - S(140) : S(68);
+                                NativeUi.DrawTextClean(g, captions[k], secFont, new RectangleF(col, r.Y, width, S(18)),
+                                    _pal.TextMuted, StringAlignment.Near, StringAlignment.Center, true);
+                                NativeUi.DrawTextClean(g, _readings[k], valueFont, new RectangleF(col, r.Y + S(17), width, S(22)),
+                                    _pal.TextPrimary, StringAlignment.Near, StringAlignment.Center, true);
+                            }
+                        }
+                        NativeUi.DrawTextClean(g, _taskSummary, secFont, new RectangleF(x, r.Y + S(41), w, S(17)),
+                            _pal.TextSecondary, StringAlignment.Near, StringAlignment.Center, true);
+                        using (var line = new Pen(_pal.Separator))
+                            g.DrawLine(line, x, r.Y + S(62), x + w, r.Y + S(62));
+                        for (int k = 0; k < 4; k++)
+                        {
+                            var area = new RectangleF(x + k % 2 * w / 2, r.Y + S(66 + 19 * (k / 2)), w / 2, S(19));
+                            NativeUi.DrawTextClean(g, _details[k], itemFont, area, _pal.TextSecondary,
+                                StringAlignment.Near, StringAlignment.Center, true);
+                        }
+                        continue;
+                    }
                     if (item.Kind == "header")
                     {
                         int textX = padX;

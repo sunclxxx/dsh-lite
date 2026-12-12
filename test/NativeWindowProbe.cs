@@ -48,6 +48,16 @@ namespace DshWebDesk
 
         private static async Task Exercise(string dataDir, Uri service, bool fixture)
         {
+            using (var host = Process.GetCurrentProcess())
+            {
+                var duplicates = new[] { host.Id, host.Id };
+                var sample = MemorySample.Read(host.Id, host.Id, duplicates, duplicates);
+                Check(sample.Total == sample.Shell && sample.Total > 0 && !sample.Incomplete,
+                    "A repeated PID inflated the memory total");
+                Check(MemorySample.Read(host.Id, 0, null, duplicates).Incomplete, "Missing job scope went unnoticed");
+                using (var job = new ProcessJob())
+                    Check(job.GetProcessIds().Length == 0, "New job scope should be empty");
+            }
             Check(TrayDecisionReply.Read("{\"ok\":true,\"resolved\":true,\"decision\":\"allow\"}", "allow"),
                 "Matching confirmation was rejected");
             Check(!TrayDecisionReply.Read("{\"ok\":true,\"resolved\":false,\"reason\":\"already-settled\"}", "allow"),

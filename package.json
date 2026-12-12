@@ -1,7 +1,7 @@
 {
   "name": "dsh-webdesk",
   "displayName": "DSH WebDesk",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "DSH WebDesk brings the DeepSeek Harness Web UI to the Windows desktop with a hidden terminal, a lightweight tray window and native approval notifications.",
   "author": "sunclxxx",
   "repository": {

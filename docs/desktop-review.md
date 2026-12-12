@@ -2,7 +2,46 @@
 
 审查基线为 v1.0.0（9fcae79）。本次修改沿用 WinForms、WebView2 和隐藏的 dsh 子进程。这个结构能独立释放前端，也能让后台任务和通知通道继续工作。对日常内存最有影响的两个选择是关窗时是否保留 WebView，以及是否同时运行了终端版和托盘版两个后端。
 
-2.0.1 将项目更名为 DSH WebDesk。安装命令与路径使用新名称，以下两轮内存测试记录来自 2.0.0。
+## 2.1.0 的托盘读数与 Windows 验收
+
+托盘按 DSH 运行会话和未结束的后台作业分别计数。相同的会话 ID 和相同的作业 ID 在各自类别中只计一次。作业包括运行中和正在停止两种状态。会话和它发起的后台作业可以同时出现，因此总数不能解释为用户发出的消息条数。待处理审批、计划和提问单列。即使关闭通知，计数仍然工作。托盘接收事件并每 3 秒核对一次。后端不会因空闲而停止。
+
+| 验收场景 | 观察结果 |
+| --- | --- |
+| 真实 DSH 0.2.2-rc.5、本地空白配置 | 在临时作业注册表创建两个只等待计时器的作业。托盘依次收到 0 → 1 → 2 → 1 → 0，短于一次轮询的作业也能显示 |
+| 受管服务与外部终端 | 验证服务 PID 属于当前托盘的 Windows 作业对象。复用外部终端时，托盘断开后原服务仍可响应，外部子进程不计入总量 |
+| Windows 通知中心 | 隔离的测试请求 WD-A 和 WD-B 使用不同标签。两个独立进程分别从系统通知历史取出按钮参数，通过注册的 COM 入口拒绝 B、允许 A 一次。通知、待处理数、运行会话数依次为 2 → 1 → 0 |
+| 并发与过期回执 | 测试同一会话并发调用、不同会话复用一个调用编号、网页抢先处理、重复点击和取消。预览按会话与调用编号定位，收到匹配的回执才确认 |
+| 快捷方式 | 开始菜单和登录自启使用 DeepSeek Harness，桌面入口在临时目录中验证。官方清单的 192 像素 PNG 原样装入 ICO，Windows 可解码。保留自启参数和其他应用的同名入口 |
+
+通知测试使用真实 Windows 服务、原生托盘、命名管道和本机决策端点。请求由测试代码发出，无真实工具调用。人工点按模式未在 100 秒内收到两次确认，不能据此确认通知浮层的鼠标交互。专注助手、同时使用多个 profile 和长期运行负载仍需独立验收。
+
+### 内存范围与采样成本
+
+常驻期间每 6 秒采样一次，打开托盘菜单立即采样，菜单展开时每 2 秒刷新。通过 [Windows 作业对象的进程列表](https://learn.microsoft.com/en-us/windows/desktop/api/winnt/ns-winnt-jobobject_basic_process_id_list)与 WebView2 环境限定进程范围，按 PID 去重。使用 [GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) 读取 [PrivateUsage](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex)，衡量私有提交量。物理驻留量还受共享页和分页影响。≥ 表示范围不完整。内存读数失败不会中断任务。
+
+本机对同一组 7 个进程各测 3 轮，每轮预热后连续采样 40 次。旧实验方案逐 PID 调用 .NET Framework 的 PrivateMemorySize64，三轮的平均单次耗时中位数为 16.52 毫秒。直接读取计数器后为 0.13 毫秒。每轮末的合计读数相同，进程句柄数无净增长。这个对比只衡量采样开销。
+
+临时配置加载真实 Web 界面后，5 个 WebView2 进程占 362.5 MiB，隐藏后为 255.3 MiB。手动释放后全部退出。重新打开为 354.7 MiB，关窗释放后再次归零。随后 Node 服务仍可响应，占 395.1 MiB。各阶段为单次快照。仅将窗口隐藏时，系统回收幅度波动较大。
+
+### 开发者复测
+
+以下命令在源码目录运行。通知测试需要交互式 Windows 用户会话，默认测试不会发送系统通知。
+
+```powershell
+$env:DSH_WEBDESK_TEST_CLI = Join-Path $env:APPDATA 'npm\node_modules\@deepseek-ai\dsh\lib\bin.js'
+$env:DSH_WEBDESK_TEST_NOTIFICATIONS = 'callback'
+npm test
+```
+
+把通知模式改为 `manual` 可复测实际点击。只操作标为 webdesk-test 的两个测试请求。先拒绝 WD-B，等一秒后允许 WD-A。测试结束后临时托盘释放自己的通知和注册。请在新的 PowerShell 会话运行以下诊断命令。
+
+| 源码目录中的命令 | 适用范围 |
+| --- | --- |
+| `.\tools\measure-processes.ps1 -Samples 7 -IntervalSeconds 3` | 只读统计受管托盘的进程树，按组件汇总 MiB。多实例时用 `-TrayId` 指定托盘 PID。进程树与作业对象的归属偶有差异 |
+| `node tools/measure-plugins.mjs` | 使用 Node.js 26 的权限模式，分别启动子进程加载本机 web 配置的各个插件入口。只用于受信任的已安装插件。每个入口独立导入 3 次，比较垃圾回收后的 V8 堆增量中位数。导入会运行顶层代码，测试不主动调用插件的 apply。共享依赖会重复计入，数值不可相加 |
+
+2.0.1 将项目更名为 DSH WebDesk。以下保留早期版本的测试条件与测量结果。
 
 ## 2.0.0 复测
 
@@ -49,7 +88,7 @@
 | 页面显示、最小化和关窗等路径强制执行两次全量 GC、等待终结器并压缩工作集。每次创建窗口还扫描磁盘缓存 | 移除这些操作。保留窗口时请求低内存目标和后台暂停。完全休眠时销毁控件，让运行时退出。保留磁盘缓存大小参数，恢复 WebView2 默认的进程与安全功能配置 |
 | 引用的进程未成功加入 Job Object 时仍当作启动成功。profile 名称可能映射到同一实例名，不同 profile 共用独占的浏览器目录 | 检查作业创建和分配结果。实例、浏览器目录按 DSH_HOME 和 profile 区分。默认 web 沿用旧目录，自定义 profile 原先共用的草稿需在升级前另存 |
 | WebView 权限按主机放行，未区分本服务与其他本地端口。并行审批可能撤掉另一条缺少调用标识的卡片 | 页面、权限和恢复地址按协议、主机、端口核对。审批回收按原请求或可匹配的调用标识执行。通知历史随通知清理，超大工具参数只提示在主窗口查看 |
-| CLI 在缓存命中前仍用 PowerShell 重绘图标。安装或移除快捷方式只检查文件名，可能改动其他应用的同名入口 | 缓存有效且图标齐备时直接复用。在同一组编译资产上各测 5 次，构建检查中位数从 671.7 ms 降至 4.3 ms，此耗时只覆盖构建检查。快捷方式按目标 EXE 判断归属，新安装使用 DSH WebDesk |
+| CLI 在缓存命中前仍用 PowerShell 重绘图标。安装或移除快捷方式只检查文件名，可能改动其他应用的同名入口 | 缓存有效且图标齐备时直接复用。在同一组编译资产上各测 5 次，构建检查中位数从 671.7 ms 降至 4.3 ms，此耗时只覆盖构建检查。快捷方式按目标 EXE 判断归属，2.1.0 的快捷方式统一使用 DeepSeek Harness |
 
 窗口与进程控制见 [MainWebWindow.cs](../native/MainWebWindow.cs) 和 [TrayAppContext.cs](../native/TrayAppContext.cs)。Windows 暂停隐藏页面属于尽力执行，页面可见时运行时会恢复渲染。[WebView2 的暂停与恢复](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.trysuspendasync)
 

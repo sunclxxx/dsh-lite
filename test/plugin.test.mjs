@@ -1,4 +1,4 @@
-import { after, beforeEach, describe, it } from "node:test";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +25,8 @@ const {
   saveSettings
 } = await import("../lib/defaults.js");
 
+const disposers = [];
+afterEach(() => { while (disposers.length) disposers.pop()(); });
 const capturedNotify = [];
 const capturedConfig = [];
 const capturedDismiss = [];
@@ -83,7 +85,8 @@ function createMockPlugin({
       return () => true;
     },
     effect(fn) {
-      fn();
+      const dispose = fn();
+      if (typeof dispose === "function") disposers.push(dispose);
       return () => {};
     },
     inject(deps, cb) {
@@ -307,6 +310,52 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     capturedDismiss.length = 0;
   });
 
+  it("counts muted approvals and questions, including a rejected handler, without showing cards", async () => {
+    saveSettings({ ...DEFAULT_SETTINGS, notifyEnabled: false });
+    const { listeners } = createMockPlugin();
+    const approve = listeners.get("approval/request")[0].fn;
+    const ask = listeners.get("user-questions/request")[0].fn;
+    let finish;
+    const pending = approve({}, () => new Promise(resolve => { finish = resolve; }));
+    const question = ask({}, async () => { throw new Error("cancel"); });
+    assert.equal(capturedConfig.at(-1).waitingRequests, 2);
+    await assert.rejects(question, /cancel/);
+    assert.equal(capturedConfig.at(-1).waitingRequests, 1);
+    finish("rejected");
+    await pending;
+    assert.equal(capturedConfig.at(-1).waitingRequests, 0);
+    assert.throws(() => approve({}, () => { throw new Error("stopped"); }), /stopped/);
+    assert.equal(capturedConfig.at(-1).waitingRequests, 0);
+    assert.equal(capturedNotify.length, 0);
+  });
+
+  it("keeps simultaneous calls in one session separate and ignores a late duplicate click", async () => {
+    const { listeners, invokeApi, pendingRemoteEvents, cancelledGatewayEvents } = createMockPlugin();
+    const approve = listeners.get("approval/request")[0].fn;
+    let resolveBrowser;
+    const calls = ["one", "two"].map(callId => {
+      pendingRemoteEvents.set(callId, {
+        id: callId, frame: { event: "approval/request", agentId: "shared", request: { callId } }
+      });
+      return approve({ agent: { id: "shared" }, toolName: "test", callId },
+        () => new Promise(resolve => { if (callId === "one") resolveBrowser = resolve; }));
+    });
+    const [first, second] = capturedNotify;
+    assert.notEqual(first.requestId, second.requestId);
+    assert.equal(capturedConfig.at(-1).waitingRequests, 2);
+    const send = decision => invokeApi("POST", "/decision", { requestId: second.requestId, decision },
+      { "x-dsh-webdesk-secret": process.env.DSH_WEBDESK_IPC_SECRET });
+    assert.equal((await send("reject")).data.resolved, true);
+    assert.equal(await calls[1], "rejected");
+    assert.deepEqual(cancelledGatewayEvents, ["two"]);
+    assert.equal(capturedConfig.at(-1).waitingRequests, 1);
+    assert.equal((await send("allow")).data.resolved, false);
+    resolveBrowser("allowed-once");
+    assert.equal(await calls[0], "allowed-once");
+    assert.equal(capturedDismiss.at(-1).requestId, first.requestId);
+    assert.equal(capturedConfig.at(-1).waitingRequests, 0);
+  });
+
   it("preserves system theme against bare resolvedDark and syncs explicit modes", async () => {
     const harness = createMockPlugin();
     assert.ok(harness.registeredRoute && harness.registeredRoute.path === "/dsh-webdesk/api");
@@ -348,6 +397,11 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     });
 
     const approvalHandler = harness.listeners.get("approval/request")[0];
+    sessionHandler({ id: "other-session" }, {
+      type: "assistant/message",
+      data: { message: { content: [{ type: "tool-call", id: "call-101", name: "pwsh",
+        arguments: JSON.stringify({ command: "unrelated preview" }) }] } }
+    });
     harness.pendingRemoteEvents.set("unrelated", {
       id: "unrelated",
       frame: { event: "approval/request", agentId: "sess-1", request: {} }

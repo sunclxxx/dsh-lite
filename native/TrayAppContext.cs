@@ -15,7 +15,7 @@ using Microsoft.Win32;
 
 namespace DshWebDesk
 {
-    internal sealed class TrayAppContext : ApplicationContext
+    internal sealed partial class TrayAppContext : ApplicationContext
     {
         private const string NotifyPrefix = "__DSH_WEBDESK_NOTIFY__ ";
         private const string ConfigPrefix = "__DSH_WEBDESK_CONFIG__ ";
@@ -141,6 +141,7 @@ namespace DshWebDesk
             // Cold-start window visibility follows settings.silentStart ("startup" | "always" | "off") and CLI overrides.
             StartDsh(attachPort);
             if (!noOpenOnStart) ShowOrRestoreMainWindow();
+            StartMetrics();
         }
 
         private static Image TryLoadImageUnlocked(string path)
@@ -203,6 +204,8 @@ namespace DshWebDesk
                     Secondary = hasWin ? (_mainWindow.Visible ? "窗口已打开" : "窗口已隐藏") : "前端已休眠",
                     DotColor = _statusDotColor
                 },
+                new TrayPopupItem { Kind = "metrics" },
+                new TrayPopupItem { Kind = "separator" },
                 new TrayPopupItem
                 {
                     Kind = "action",
@@ -261,8 +264,12 @@ namespace DshWebDesk
             };
 
             _activePopup = new WebDeskTrayPopup(items, _settings.ResolveDarkMode());
+            RefreshMetrics();
+            SampleMemory();
+            _metricsTimer.Interval = 2000;
             _activePopup.FormClosed += (s, e) =>
             {
+                if (!_isExiting) _metricsTimer.Interval = 6000;
                 _popupClosedAt = DateTime.UtcNow;
                 if (ReferenceEquals(_activePopup, s)) _activePopup = null;
             };
@@ -373,12 +380,8 @@ namespace DshWebDesk
                     {
                         RunForService(generation, () =>
                         {
-                            object turns;
-                            if (dict.TryGetValue("activeTurns", out turns) && turns is int)
-                            {
-                                _activeTurns = Math.Max(0, (int)turns);
-                                if (dict.Count == 1) return;
-                            }
+                            ReadActivity(dict);
+                            if (dict.Count == 0) return;
                             dict.Remove("profile"); // The running instance owns its profile and notification identity.
                             _settings.ApplyDictionary(dict);
                             bool dark = _settings.ResolveDarkMode();
@@ -550,9 +553,9 @@ namespace DshWebDesk
         private void RefreshServiceStatus()
         {
             if (!_isReady) return;
-            if (_pendingRequests.Count > 0)
+            if (WaitingCount > 0)
             {
-                var label = "待处理 " + _pendingRequests.Count + " 项";
+                var label = "待处理 " + WaitingCount + " 项";
                 UpdateStatus(label, label, Color.FromArgb(245, 158, 11));
                 return;
             }
@@ -569,9 +572,7 @@ namespace DshWebDesk
                 _statusShort = shortStatus;
                 _statusDetail = detailStatus ?? shortStatus;
                 _statusDotColor = dotColor;
-                var tip = "DSH WebDesk · " + shortStatus;
-                if (tip.Length > 63) tip = tip.Substring(0, 63);
-                _trayIcon.Text = tip;
+                RefreshMetrics();
             });
         }
 
@@ -601,6 +602,7 @@ namespace DshWebDesk
             _startupError = null;
             WriteLog("[INFO] dsh Web 服务已就绪: " + url.GetLeftPart(UriPartial.Authority));
             RefreshServiceStatus();
+            SampleMemory();
             if (_mainWindow != null && _mainWindow.Visible) NavigateWindowIfNeeded();
         }
 
@@ -1044,9 +1046,9 @@ namespace DshWebDesk
 
         private bool ConfirmInterrupt(string action)
         {
-            if (_bridge != null || !_isReady || (_activeTurns == 0 && _pendingRequests.Count == 0)) return true;
-            string prompt = string.Format("有 {0} 个进行中的会话和 {1} 项待处理请求。{2}将中断当前任务，是否继续？",
-                _activeTurns, _pendingRequests.Count, action);
+            if (_bridge != null || !_isReady || (_activeTurns == 0 && _activeJobs == 0 && WaitingCount == 0)) return true;
+            string prompt = string.Format("有 {0} 个运行中的会话、{1} 个后台作业和 {2} 项待处理请求。{3}将中断当前任务，是否继续？",
+                _activeTurns, _activeJobs, WaitingCount, action);
             return MessageBox.Show(prompt, "DSH WebDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
@@ -1065,6 +1067,10 @@ namespace DshWebDesk
             _isReady = false;
             if (_bridge != null) { _bridge.Dispose(); _bridge = null; }
             _activeTurns = 0;
+            _activeJobs = _waitingRequests = 0;
+            _partialActivity = false;
+            _hasActivity = false;
+            _memory = null;
             _pendingRequests.Clear();
             _sendingDecisions.Clear();
             if (!_isExiting && _dshGeneration > 1) _toasts.CloseAll();
@@ -1085,6 +1091,8 @@ namespace DshWebDesk
         {
             if (_isExiting) return;
             _isExiting = true;
+            _metricsTimer.Stop();
+            _metricsTimer.Dispose();
 
             try { SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged; } catch { }
             WriteLog(_bridge == null ? "[INFO] 正在停止 dsh 服务并退出..." : "[INFO] 正在断开终端连接并退出...");

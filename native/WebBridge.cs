@@ -35,6 +35,7 @@ namespace DshWebDesk
         private readonly NamedPipeClientStream _pipe;
         private readonly StreamReader _reader;
         public Uri Service { get; private set; }
+        public int ServerPid { get; private set; }
         public string Secret { get; private set; }
 
         private WebBridge(string pipeName)
@@ -80,6 +81,7 @@ namespace DshWebDesk
                     (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
                     throw new IOException("本地服务未返回有效连接信息。");
                 bridge.Service = url;
+                bridge.ServerPid = record.pid;
                 bridge.Secret = hello.secret;
                 return bridge;
             }

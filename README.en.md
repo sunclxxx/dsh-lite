@@ -23,14 +23,16 @@ Finish pending tasks and quit the old tray and web service. Remove the installed
 | DSH Desk 2.0.0 | `dsh plugin --profile web remove dsh-desk` |
 | DSH Lite 1.x | `dsh plugin --profile web remove dsh-lite` |
 
-To update both the Start menu and login shortcuts, run `.\node_modules\.bin\dsh-webdesk.cmd install-shortcuts` from the web profile directory. Use the settings page if you only want one shortcut.
+Starting with 2.1.0, all Start menu, desktop and sign-in shortcuts use **DeepSeek Harness** and its original web app icon from your local DSH installation. The plugin remains **DSH WebDesk**. WebDesk preserves same-name shortcuts belonging to other applications and reports a conflict.
+
+To update both the Start menu and login shortcuts, run `.\node_modules\.bin\dsh-webdesk.cmd install-shortcuts` from the web profile directory. Append `--desktop` to create or update the desktop shortcut too. Use the settings page if you only want one shortcut.
 
 WebDesk inherits the previous settings and custom icon if their new counterparts are absent. The default web profile can reuse the original browser folder. Save important drafts from custom profiles first, since the old release could share browser storage between profiles.
 
 ## Using WebDesk
 
 1. Run `dsh web` once. Under **Settings → DSH WebDesk**, enable **Start Menu Shortcut** and optionally **Launch at login**.
-2. To work without a terminal, finish pending tasks, stop this manual session and launch **DSH WebDesk** from the Start menu. The log terminal opens only on request.
+2. To work without a terminal, finish pending tasks, stop this manual session and launch **DeepSeek Harness** from the Start menu. The log terminal opens only on request.
 3. To keep using an active local server, choose **Open in DSH WebDesk** in the browser settings. The terminal still owns the service, so keep it running. Save unsent input before closing the browser tab. Browsers and WebView2 use separate local storage.
 
 | Action | Result |
@@ -42,6 +44,12 @@ WebDesk inherits the previous settings and custom icon if their new counterparts
 | Select **重新加载界面** | Rebuild the window without restarting tasks |
 | Allow or reject a supported request in a notification | Wait for a matching acknowledgment. Check the conversation if the result is uncertain |
 | Select **退出** or **断开并退出托盘** | Stop only a backend started by WebDesk. A terminal-owned service stays online |
+
+### Live tray readings
+
+Hover for the task count, pending prompts and private bytes. Right-click for the session and job counts, plus memory used by the backend, its helpers, WebView2 and the tray. Tasks include running sessions and jobs that are running or stopping. Approvals and questions are shown separately. The backend stays online when idle.
+
+Task events update the counts immediately, with a three-second reconciliation interval. Private bytes are sampled every six seconds, immediately on opening the menu and every two seconds while it stays open. A ≥ prefix indicates a lower bound, including when children of a terminal-owned service cannot be attributed. Private bytes measure committed private memory.
 
 Silent start can apply only at login, always, or never. In always-silent mode, double-click the tray icon after startup to show the window. The native menu is in Chinese. The settings page and some notifications follow the DSH language preference. External pages open in the default browser.
 
