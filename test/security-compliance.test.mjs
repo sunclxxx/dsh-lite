@@ -53,6 +53,10 @@ function createApiHarness({ allowAuth = true, ipcSecret = "sec-test-secret-token
   let authAllowed = allowAuth;
 
   const mockCtx = {
+    emit(name, register) {
+      if (name === "desktop/tray-controls") for (const id of ["fixture-a", "fixture-b"])
+        register({ id, read: () => true, set: () => {} });
+    },
     fiber: {},
     get: () => ({ name: "web" }),
     on: () => () => true,
@@ -134,12 +138,13 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
     const api = createApiHarness();
     const send = (body, headers) => api.invokeRaw("POST", "/tray-plugin", JSON.stringify(body), headers);
     const headers = { "x-dsh-webdesk-secret": "sec-test-secret-token" };
-    const id = "dsh-select";
+    const id = "fixture-b";
     assert.equal((await send({ id })).status, 403);
     assert.equal((await send({ id }, { "x-dsh-webdesk-secret": "wrong" })).status, 403);
     for (const body of [{}, { id: "other" }, { id, enabled: 1 }, { id, enabled: null }, { id, url: "/" }])
       assert.equal((await send(body, headers)).status, 400);
-    const config = await api.invokeRaw("POST", "/settings", JSON.stringify({ trayPlugins: ["dsh-captions"] }));
+    assert.equal((await send({ id }, headers)).status, 200);
+    const config = await api.invokeRaw("POST", "/settings", JSON.stringify({ trayPlugins: ["fixture-a"] }));
     assert.equal(config.status, 200);
     assert.equal((await send({ id, enabled: false }, headers)).status, 400);
   });

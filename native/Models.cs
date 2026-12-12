@@ -23,14 +23,35 @@ namespace DshWebDesk
         public bool releaseOnClose = true;
         public bool recoverBackend = true;
         public bool lazyWindowsMcp = true;
-        public string[] trayPlugins = { "dsh-captions", "dsh-select" };
-
+        public string[] trayPlugins = new string[0];
         public readonly Dictionary<string, string> TrayPageLabels = new Dictionary<string, string>();
+        public readonly Dictionary<string, string> TrayControlLabels = new Dictionary<string, string>();
 
-        public static bool SupportsPlugin(string id)
+        public readonly Dictionary<string, float[][]> TrayGlyphs = new Dictionary<string, float[][]>();
+        private static float[][] ParseGlyph(object raw)
         {
-            return id == "dsh-captions" || id == "dsh-select";
+            var lines = raw as System.Collections.IList;
+            if (lines == null || lines.Count == 0 || lines.Count > 12) return null;
+            var glyph = new List<float[]>();
+            foreach (var stroke in lines)
+            {
+                var values = stroke as System.Collections.IList;
+                if (values == null || (values.Count != 4 && values.Count != 5)) return null;
+                var line = new float[values.Count];
+                for (int i = 0; i < line.Length; ++i)
+                {
+                    var value = values[i];
+                    if (!(value is int || value is decimal || value is double || value is float)) return null;
+                    float v = Convert.ToSingle(value);
+                    if (float.IsNaN(v) || Math.Abs(v) > 8) return null;
+                    line[i] = v;
+                }
+                if (line.Length == 5 && (line[2] <= line[0] || line[3] <= line[1] || line[4] < 0)) return null;
+                glyph.Add(line);
+            }
+            return glyph.ToArray();
         }
+
         public string dshThemeMode = "system"; // system | dark | light
         public bool notifyEnabled = true;
         public bool notifyOnApproval = true;
@@ -210,21 +231,29 @@ namespace DshWebDesk
             {
                 var ids = new List<string>();
                 TrayPageLabels.Clear();
+                TrayControlLabels.Clear();
+                TrayGlyphs.Clear();
                 foreach (var item in (System.Collections.IList)v)
                 {
-                    string id = item as string;
-                    if (SupportsPlugin(id) && !ids.Contains(id)) ids.Add(id);
-                    var page = item as Dictionary<string, object>;
+                    var pin = item as Dictionary<string, object>;
                     object raw;
-                    if (page == null || !page.TryGetValue("page", out raw)) continue;
-                    id = raw as string;
-                    if (id == null || !Regex.IsMatch(id, @"^(section|tab):[^\s\x00-\x1f\x7f]{1,128}\z") ||
-                        id == "section:plugins" || id == "section:dsh-webdesk" || id == "section:dsh-captions" ||
-                        id == "section:dsh-select" || ids.Contains(id)) continue;
-                    var label = page.TryGetValue("label", out raw) ? raw as string : null;
+                    if (pin == null) continue;
+                    bool page = pin.TryGetValue("page", out raw);
+                    if (!page && !pin.TryGetValue("id", out raw)) continue;
+                    string id = raw as string;
+                    if (id == null || ids.Contains(id)) continue;
+                    if (page)
+                    {
+                        if (!Regex.IsMatch(id, @"^(section|tab):[^\s\x00-\x1f\x7f]{1,128}\z") ||
+                            id == "section:plugins" || id == "section:dsh-webdesk") continue;
+                    }
+                    else if (!Regex.IsMatch(id, @"^[a-zA-Z0-9@][a-zA-Z0-9@._/-]{0,127}\z") ||
+                        id == "plugins" || id == "dsh-webdesk") continue;
+                    var label = pin.TryGetValue("label", out raw) ? raw as string : null;
                     label = Regex.Replace(label ?? "", @"[\x00-\x1f\x7f]", " ").Trim();
                     if (label.Length == 0) label = id.Substring(id.IndexOf(':') + 1);
-                    TrayPageLabels[id] = label.Length > 64 ? label.Substring(0, 64) : label;
+                    (page ? TrayPageLabels : TrayControlLabels)[id] = label.Length > 64 ? label.Substring(0, 64) : label;
+                    if (!page && pin.TryGetValue("glyph", out raw)) TrayGlyphs[id] = ParseGlyph(raw);
                     ids.Add(id);
                 }
                 trayPlugins = ids.ToArray();

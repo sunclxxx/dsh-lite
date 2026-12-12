@@ -15,12 +15,14 @@ namespace DshWebDesk
         public bool? Enabled;
         public bool Busy, Missing;
         public string Status;
-        public bool HasSwitch { get { return TraySettings.SupportsPlugin(Id); } }
+        public readonly bool HasSwitch;
+        public float[][] Glyph;
 
-        public TrayPluginRow(string id, string label = null)
+        public TrayPluginRow(string id, string label, bool hasSwitch = false)
         {
             Id = id;
-            Name = id == "dsh-captions" ? "实时字幕" : id == "dsh-select" ? "划词助手" : label ?? id;
+            Name = label ?? id;
+            HasSwitch = hasSwitch;
         }
     }
 
@@ -42,7 +44,10 @@ namespace DshWebDesk
                     continue;
                 }
                 TrayPluginRow row;
-                if (!_pluginRows.TryGetValue(id, out row)) _pluginRows[id] = row = new TrayPluginRow(id);
+                if (!_settings.TrayControlLabels.TryGetValue(id, out label)) continue;
+                if (!_pluginRows.TryGetValue(id, out row) || row.Name != label)
+                    _pluginRows[id] = row = new TrayPluginRow(id, label, true);
+                _settings.TrayGlyphs.TryGetValue(id, out row.Glyph);
                 rows.Add(row);
             }
             _activePopup.SetPlugins(rows, ToggleTrayPlugin, OpenTraySettings, () =>

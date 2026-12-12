@@ -72,6 +72,12 @@ function loadClientModule({
   let loadedModule = null;
   let shouldFailState = failInitialState;
   let mockSettings = {
+    trayControls: [
+      { id: "fixture-a", zh: "示例甲", en: "Tool A" },
+      { id: "fixture-b", zh: "示例乙", en: "Tool B" },
+      { id: "fixture-c", zh: "示例丙", en: "Tool C" }
+    ],
+    trayPlugins: ["fixture-a", "fixture-b"],
     silentStart: "startup",
     releaseOnClose: true,
     notifyEnabled: true,
@@ -274,7 +280,7 @@ describe("Client UI contract (lib/client.js)", () => {
         entriesOfSlot(name) {
           const page = (id, label, children) => ({ options: { id, label }, component: () => null, children });
           return name === "settings.section" ? [
-            page("dsh-select", "Select"), page("better-sidebar", () => "Better Sidebar"),
+            page("fixture-b", "Tool B"), page("better-sidebar", () => "Better Sidebar"),
             page("dsh-webdesk", "WebDesk"), page("composite", "Composite", { child: {} })
           ] : [page("third-party", "Third-party tab"), page("all", "All plugins")];
         },
@@ -372,14 +378,15 @@ describe("Client UI contract (lib/client.js)", () => {
 
     // Customizing the tray changes only visibility and order, never plugin state.
     const [order] = findNodes(treeZh, n => n.props?.["aria-label"] === "排在首位");
-    const [selectFirst] = findNodes(order, n => n.props?.["data-value"] === "dsh-select");
+    assert.equal(findNodes(order, n => n.props?.["data-value"] === "fixture-c").length, 0);
+    const [selectFirst] = findNodes(order, n => n.props?.["data-value"] === "fixture-b");
     await selectFirst.props.onClick();
-    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select", "dsh-captions"] });
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["fixture-b", "fixture-a"] });
     const reordered = await env.renderComponent(pageSlot.component, { reset: false });
-    const [captions] = findNodes(reordered, n => n.props?.["aria-label"] === "在托盘显示实时字幕");
-    assert.equal(captions.props["aria-checked"], "true");
-    await captions.props.onClick();
-    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select"] });
+    const [firstSwitch] = findNodes(reordered, n => n.props?.["aria-label"] === "在托盘显示示例甲");
+    assert.equal(firstSwitch.props["aria-checked"], "true");
+    await firstSwitch.props.onClick();
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["fixture-b"] });
     assert.equal(env.fetchCalls.at(-1).url, "/dsh-webdesk/api/settings");
 
     const choose = async () => {
@@ -391,14 +398,14 @@ describe("Client UI contract (lib/client.js)", () => {
       ["", "section:better-sidebar", "tab:third-party"]);
     await picker.props.onChange({ target: { value: "section:better-sidebar" } });
     const pin = { page: "section:better-sidebar", label: "Better Sidebar" };
-    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select", pin] });
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["fixture-b", pin] });
     const extra = await env.renderComponent(pageSlot.component, { reset: false });
     const [first] = findNodes(extra, n => n.props?.["aria-label"] === "排在首位");
     await first.props.onChange({ target: { value: pin.page } });
-    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: [pin, "dsh-select"] });
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: [pin, "fixture-b"] });
     const moved = await env.renderComponent(pageSlot.component, { reset: false });
     await findNodes(moved, n => n.type === "button" && collectText(n) === "取消固定")[0].props.onClick();
-    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select"] });
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["fixture-b"] });
 
     // Trigger locale/change -> label updates and in-place mounted component re-renders to English
     eventHandlers.get("locale/change")({ active: "en-US" });

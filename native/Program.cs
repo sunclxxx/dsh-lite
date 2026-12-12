@@ -28,8 +28,8 @@ namespace DshWebDesk
                 using (var popup = new WebDeskTrayPopup(items, dark, 1.0f))
                 {
                     popup.SetPlugins(new[] {
-                        new TrayPluginRow("dsh-captions") { Enabled = false },
-                        new TrayPluginRow("dsh-select") { Enabled = true }
+                        new TrayPluginRow("example-a", "示例插件 A", true) { Enabled = false },
+                        new TrayPluginRow("example-b", "示例插件 B", true) { Enabled = true }
                     }, row => {}, id => {});
                     // A bottom-right tray normally opens the plugin menu on the left.
                     popup.Location = new Point(500, 0);

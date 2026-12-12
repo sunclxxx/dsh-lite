@@ -59,9 +59,11 @@ WebDesk connects to a local loopback service running the plugin via a Windows na
 
 Right-click the tray icon and hover over **插件** (Plugins) to open the side menu. Near the right edge of the screen it opens to the left. You can also click **插件** or select it with the arrow keys and press Enter. Press Esc to return.
 
-- Click the name or switch for **实时字幕** (`dsh-captions`) or **划词助手** (`dsh-select`) to toggle it. Both menus stay open and the main window stays unloaded.
+- Loaded plugins may offer quick switches. Click a name or switch to toggle it. Both menus stay open and the main window stays unloaded. WebDesk also works on its own.
 - Click the gear to open the plugin’s original settings page in a separate window. The main workspace stays as it was, and the DSH settings panel stays closed. Each plugin controls how changes are saved and applied. Save pending edits before switching to another plugin.
-- Use **Settings → DSH WebDesk → Tray shortcuts → Pin a plugin page** to add other plugins. Click the name or gear to open a pinned page. Only the two plugins above have on/off switches. The side menu shows up to eight shortcuts per page.
+- Use **Settings → DSH WebDesk → Tray shortcuts → Pin a plugin page** to add other plugins. Click the name or gear to open a pinned page. Plugins without a registered switch have settings shortcuts only. The side menu shows up to eight shortcuts per page.
+
+Starting in 2.3.0, WebDesk discovers optional switches through the host's `desktop/tray-controls` event. A provider registers a unique ID, localized names, optional icon strokes, and functions to read and set one boolean. WebDesk keeps no built-in plugin list and reads no other plugin's configuration or HTTP endpoints. The default follows registered switches. Explicitly unpinning all items keeps the list empty.
 
 WebDesk discovers standalone sections (`settings.section`) and plugin tabs (`settings.plugins.tab`) registered in the active profile. Generated forms, pages that need the parent settings panel and sections with child slots may be unavailable. A missing or incompatible page displays a message. The window loads WebView2 and the DSH client runtime on demand and releases its WebView2 control on close.
 

@@ -41,8 +41,8 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   // activating audio, hotkeys or any third-party backend.
   const settings = `
       for (const [name, id, key] of [
-        ["settings.section", "dsh-captions", "dsh-captions"],
-        ["settings.section", "dsh-select", "dsh-select"],
+        ["settings.section", "fixture-a", "fixture-a"],
+        ["settings.section", "fixture-b", "fixture-b"],
         ["settings.section", "fixture-third", "section:fixture-third"],
         ["settings.plugins.tab", "fixture-tab", "tab:fixture-tab"]
       ]) {
@@ -64,30 +64,15 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   const hook = 'ctx.inject(["jobs"], jctx => {';
   assert.ok(plugin.includes(hook));
   const readySessions = path.join(home, "test-sessions.txt");
-  // Exercise real DSH authentication and the native menu against controllable
-  // plugin endpoints without registering global hotkeys or opening audio devices.
-  const controls = 'const controlPlugin = createTrayControls(wctx);';
+  // Register inert controls in the isolated Cordis instance.
+  const controls = 'const tray = createTrayControls(ctx);';
   assert.ok(plugin.includes(controls));
   const withControls = plugin.replace(controls, controls + `
-    for (const id of ["dsh-captions", "dsh-select"]) {
-      const prefix = "/" + id + "/api";
-      const captions = id === "dsh-captions";
-      let enabled = !captions;
-      wctx.effect(() => wctx.webServer.register({
-        kind: "prefix", path: prefix,
-        async handler(req, res) {
-          if (!fence(req) || !isValidSameOrigin(req)) return writeJson(res, 403, { ok: false });
-          if (req.method === "POST" && req.url === prefix + (captions ? "/toggle" : "/settings")) {
-            const body = await readJsonBody(req);
-            if (typeof body.enabled !== "boolean" || enabled === body.enabled || Object.keys(body).length !== 1)
-              return writeJson(res, 400, { ok: false });
-            enabled = body.enabled;
-          } else if (req.method !== "GET" || req.url !== prefix + "/state") {
-            return writeJson(res, 404, { ok: false });
-          }
-          writeJson(res, 200, captions ? { ok: true, status: { running: enabled } } : { ok: true, settings: { enabled } });
-        }
-      }));
+    for (const id of ["fixture-a", "fixture-b"]) {
+      let enabled = id === "fixture-b";
+      ctx.on("desktop/tray-controls", register => {
+        register({ id, zh: id, en: id, read: () => enabled, set: next => { enabled = next; } });
+      }, { global: true });
     }
   `);
   const withSessions = withControls.replace('  const activeTurns = new Set();', `

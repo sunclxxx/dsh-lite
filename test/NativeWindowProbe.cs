@@ -84,15 +84,21 @@ namespace DshWebDesk
         {
             var config = new TraySettings();
             config.ApplyDictionary(new Dictionary<string, object> {
-                { "trayPlugins", new object[] { "dsh-select", "dsh-select", "other", "dsh-captions" } }
+                { "trayPlugins", new object[] {
+                    new Dictionary<string, object> { { "id", "fixture-b" }, { "label", "Tool B" },
+                        { "glyph", new object[] { new object[] { -3, -3, 3, 3 } } } },
+                    new Dictionary<string, object> { { "id", "fixture-b" } }, "other",
+                    new Dictionary<string, object> { { "id", "fixture-a" }, { "label", "Tool A" } }
+                } }
             });
-            Check(config.trayPlugins.SequenceEqual(new[] { "dsh-select", "dsh-captions" }), "Incorrect pin order");
+            Check(config.TrayGlyphs["fixture-b"][0][0] == -3 && config.TrayControlLabels["fixture-b"] == "Tool B", "Control metadata lost");
+            Check(config.trayPlugins.SequenceEqual(new[] { "fixture-b", "fixture-a" }), "Incorrect pin order");
             foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
             {
                 var items = WebDeskTrayPopup.CreateMenu(false, true, true, null, null, null, null, null, null);
                 using (var popup = new WebDeskTrayPopup(items, false, scale))
                 {
-                    var rows = config.trayPlugins.Select(id => new TrayPluginRow(id) { Enabled = true }).ToArray();
+                    var rows = config.trayPlugins.Select(id => new TrayPluginRow(id, config.TrayControlLabels[id], true) { Enabled = true }).ToArray();
                     int emptyHeight = popup.Height;
                     string changed = "", opened = "";
                     int reads = 0;
@@ -173,11 +179,11 @@ namespace DshWebDesk
                     rows[0].Missing = false;
                     rows[0].Enabled = false;
                     click(gear.Bounds.Left - 1);
-                    Check(changed == "dsh-select" && opened == "" && !popup.IsDisposed, "Switch hit the gear");
+                    Check(changed == "fixture-b" && opened == "" && !popup.IsDisposed, "Switch hit the gear");
                     hover(menu, gear.Bounds.Top + 3);
                     key(Keys.Down);
                     key(Keys.Space);
-                    Check(changed == "dsh-captions" && opened == "", "Down did not reach the next plugin");
+                    Check(changed == "fixture-a" && opened == "", "Down did not reach the next plugin");
                     changed = "";
                     if (scale == 1f)
                     {
@@ -186,7 +192,7 @@ namespace DshWebDesk
                         key(Keys.Enter);
                     }
                     else click(gear.Bounds.Left);
-                    Check(opened == "dsh-select" && changed == "", "Gear toggled the switch");
+                    Check(opened == "fixture-b" && changed == "", "Gear toggled the switch");
                     Check(menu.IsDisposed && popup.IsDisposed, "Gear did not close both menus");
                 }
             }
@@ -194,6 +200,7 @@ namespace DshWebDesk
             config.ApplyDictionary(new Dictionary<string, object> {
                 { "trayPlugins", new object[] { pin, pin, new Dictionary<string, object> { { "page", "https://example.org" } } } }
             });
+            Check(config.TrayGlyphs.Count == 0 && config.TrayControlLabels.Count == 0, "Stale controls after unpinning");
             Check(config.trayPlugins.SequenceEqual(new[] { "tab:foo" }) &&
                 config.TrayPageLabels["tab:foo"] == "My plugin", "Invalid page pin");
             var many = Enumerable.Range(1, 9).Select(i => new TrayPluginRow("tab:" + i, "Plugin " + i));
@@ -222,7 +229,7 @@ namespace DshWebDesk
                 popup.Opacity = 0;
                 var work = Screen.PrimaryScreen.WorkingArea;
                 popup.Location = new System.Drawing.Point(work.Left + 20, work.Top + 90);
-                popup.SetPlugins(new[] { new TrayPluginRow("dsh-select") { Enabled = true } },
+                popup.SetPlugins(new[] { new TrayPluginRow("fixture-b", "Tool B", true) { Enabled = true } },
                     row => {}, id => {}, () => popup.PluginMenu.Opacity = 0);
                 popup.Show();
                 popup.OpenPlugins(false);
@@ -341,7 +348,7 @@ namespace DshWebDesk
 
             if (!fixture && Path.GetFileName(dataDir) == "real-user-data")
             {
-                foreach (string id in new[] { "dsh-captions", "dsh-select", "section:fixture-third" })
+                foreach (string id in new[] { "fixture-a", "fixture-b", "section:fixture-third" })
                     await CheckPluginWindow(dataDir, service, id);
             }
             string target = service.AbsoluteUri;

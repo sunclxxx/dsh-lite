@@ -175,7 +175,7 @@ namespace DshWebDesk
             foreach (var row in rows)
             {
                 _pluginItems.Add(new TrayPopupItem { Kind = "action", Plugin = row,
-                    Label = row.Name, IconKind = row.HasSwitch ? row.Id : "plugins", KeepOpen = row.HasSwitch,
+                    Label = row.Name, IconKind = "plugins", KeepOpen = row.HasSwitch,
                     OnClick = () => { if (row.HasSwitch) toggle(row); else settings(row.Id); } });
                 _pluginItems.Add(new TrayPopupItem { Kind = "action", Plugin = row, Gear = true,
                     Label = row.Name + "设置", IconKind = "gear", OnClick = () => settings(row.Id) });
@@ -661,7 +661,7 @@ namespace DshWebDesk
                         continue;
                     }
                     if (!string.IsNullOrEmpty(item.IconKind))
-                        DrawMenuIcon(g, item.IconKind, r.X + iconCenterX, cy, iconColor);
+                        DrawMenuIcon(g, item.IconKind, r.X + iconCenterX, cy, iconColor, item.Plugin == null ? null : item.Plugin.Glyph);
 
                     int rightReserve = 0;
                     if (item == _pluginEntry)
@@ -721,7 +721,7 @@ namespace DshWebDesk
                 g.FillEllipse(dot, (enabled ? right - h : right - w) + inset, bounds.Y + inset, h - 2 * inset, h - 2 * inset);
         }
 
-        private void DrawMenuIcon(Graphics g, string kind, float cx, float cy, Color color)
+        private void DrawMenuIcon(Graphics g, string kind, float cx, float cy, Color color, float[][] glyph = null)
         {
             float u = _dpi;
             float stroke = Math.Max(1.15f, 1.25f * u);
@@ -731,7 +731,18 @@ namespace DshWebDesk
                 pen.EndCap = LineCap.Round;
                 pen.LineJoin = LineJoin.Round;
 
-                if (kind == "plugins")
+                if (glyph != null)
+                {
+                    foreach (var line in glyph)
+                    {
+                        float x = cx + line[0] * u, y = cy + line[1] * u;
+                        if (line.Length == 4) g.DrawLine(pen, x, y, cx + line[2] * u, cy + line[3] * u);
+                        else using (var box = NativeUi.CreateRoundedRectPath(
+                            new RectangleF(x, y, (line[2] - line[0]) * u, (line[3] - line[1]) * u), line[4] * u))
+                            g.DrawPath(pen, box);
+                    }
+                }
+                else if (kind == "plugins")
                 {
                     for (int i = 0; i < 4; i++)
                     {
@@ -752,21 +763,6 @@ namespace DshWebDesk
                     }
                     g.DrawPolygon(pen, points);
                     g.DrawEllipse(pen, cx - 2 * u, cy - 2 * u, 4 * u, 4 * u);
-                }
-                else if (kind == "dsh-captions")
-                {
-                    using (var box = NativeUi.CreateRoundedRectPath(new RectangleF(cx - 6*u, cy - 4.7f*u, 12*u, 9.4f*u), 2*u))
-                        g.DrawPath(pen, box);
-                    g.DrawLine(pen, cx - 3*u, cy - 1*u, cx + 3*u, cy - 1*u);
-                    g.DrawLine(pen, cx - 3*u, cy + 1.6f*u, cx + u, cy + 1.6f*u);
-                }
-                else if (kind == "dsh-select")
-                {
-                    g.DrawLine(pen, cx - 4*u, cy - 5*u, cx + 4*u, cy - 5*u);
-                    g.DrawLine(pen, cx, cy - 5*u, cx, cy + 5*u);
-                    g.DrawLine(pen, cx - 2*u, cy + 5*u, cx + 2*u, cy + 5*u);
-                    g.DrawLine(pen, cx - 4*u, cy - 5*u, cx - 4*u, cy - 3*u);
-                    g.DrawLine(pen, cx + 4*u, cy - 5*u, cx + 4*u, cy - 3*u);
                 }
                 else if (kind == "reload")
                 {

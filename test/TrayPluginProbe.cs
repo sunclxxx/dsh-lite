@@ -40,7 +40,7 @@ namespace DshWebDesk
                         for (int i = 0; i < 200 && rows.Any(r => r.Plugin.Busy); i++) await Task.Delay(50);
                         foreach (var row in rows)
                         {
-                            bool expected = (row.Plugin.Id == "dsh-select") != (step == 1);
+                            bool expected = (row.Plugin.Id == "fixture-b") != (step == 1);
                             if (row.Plugin.Enabled != expected || !row.CanClick)
                                 throw new Exception(row.Plugin.Id + " step " + step + " " + row.Plugin.Status);
                             if (step == 2) continue;
