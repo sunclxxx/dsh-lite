@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -46,8 +48,69 @@ namespace DshWebDesk
             catch (ArgumentException) { return true; }
         }
 
+        // Exercise the WinForms hit test without sending input to the user's desktop.
+        private static void ClickTask(MainWebWindow window, int cycle)
+        {
+            var items = new List<TrayPopupItem> { new TrayPopupItem { Kind = "action", Label = "Main" } };
+            using (var popup = new WebDeskTrayPopup(items, false, 1f))
+            {
+                int hits = 0;
+                var rows = new List<TrayTaskRow>();
+                for (int i = 0; i < 5; i++)
+                    rows.Add(new TrayTaskRow { Title = "row-" + i, Category = "test", Waiting = true,
+                        SessionId = i == 0 ? "webdesk-fixture-1" : i == 4 ? "webdesk-fixture-2" : "" });
+                popup.SetTasks(rows, row => { hits++; window.SelectSession(row.SessionId); });
+                var mouse = typeof(WebDeskTrayPopup).GetMethod("OnMouseClick",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Action<TrayPopupItem> click = item => mouse.Invoke(popup, new object[] {
+                    new MouseEventArgs(MouseButtons.Left, 1, item.Bounds.Left + 2, item.Bounds.Top + 2, 0) });
+                Check(items.Count(i => i.IsTask && i.Kind == "action" && !i.KeepOpen) == 4, "Incorrect page size");
+                click(items.Single(i => i.Label == "row-1"));
+                Check(hits == 0 && !popup.IsDisposed, "Job without an owner was actionable");
+                if (cycle == 1)
+                {
+                    click(items.Single(i => i.KeepOpen));
+                    Check(hits == 0 && !popup.IsDisposed, "Changing page should keep the popup open");
+                }
+                click(items.Single(i => i.Label == (cycle == 0 ? "row-0" : "row-4")));
+                Check(hits == 1, "Expected exactly one task click");
+            }
+        }
+
+        private static void CheckOverlay(string home)
+        {
+            var runtime = Directory.CreateDirectory(Path.Combine(home, "dsh-webdesk")).FullName;
+            var profile = Directory.CreateDirectory(Path.Combine(home, "profiles", "web")).FullName;
+            var path = Path.Combine(profile, "cordis.patch.yml");
+            var tools = Directory.CreateDirectory(Path.Combine(home, "dsh-windows-mcp", "toolchain", "0.9.1")).FullName;
+            var exe = Path.Combine(tools, "windows-mcp.exe");
+            File.WriteAllText(exe, "");
+            File.WriteAllText(Path.Combine(runtime, "DshMcpRelay.exe"), "");
+            var row = "# >>> dsh-windows-mcp: fixture\n- id: windows-mcp-bridge\n  disabled: false\n  config:\n" +
+                "    serverName: windows\n    transport: stdio\n    command: '" + exe + "'\n" +
+                "    args: [ serve, --exclude-tools, \"App,FileSystem\" ]\n" +
+                "    env:\n      {\n        ANONYMIZED_TELEMETRY: \"false\"\n      }\n# <<< dsh-windows-mcp <<<\n";
+            File.WriteAllText(path, row);
+            var patch = File.ReadAllText(McpOverlay.Create(runtime, "web"));
+            Check(patch.Contains("DshMcpRelay.exe") && patch.Contains("App,FileSystem") &&
+                File.ReadAllText(path) == row, "Overlay mutated the profile or lost exclusions");
+            foreach (var other in new[] { row + row, row.Replace("disabled: false", "disabled: true"),
+                row.Replace("ANONYMIZED_TELEMETRY", "CUSTOM"), row.Replace("env:", "env: { custom: true }"),
+                row.Replace("args: [ serve", "args: [ custom"), row.Replace(">>> dsh-windows-mcp:", "user") })
+            {
+                File.WriteAllText(path, other);
+                Check(McpOverlay.Create(runtime, "web") == null, "Nonstandard config must stay untouched");
+            }
+        }
+
         private static async Task Exercise(string dataDir, Uri service, bool fixture)
         {
+            if (fixture) CheckOverlay(dataDir + ".overlay");
+            var budget = new RestartBudget();
+            var now = DateTime.UtcNow;
+            Check(budget.NextDelay(now) == 2 && budget.NextDelay(now) == 5 &&
+                budget.NextDelay(now) == 15 && budget.NextDelay(now) == 0, "Unbounded backend recovery");
+            Check(budget.NextDelay(now.AddMinutes(5)) == 2, "Recovery budget did not renew");
             using (var host = Process.GetCurrentProcess())
             {
                 var duplicates = new[] { host.Id, host.Id };
@@ -96,9 +159,23 @@ namespace DshWebDesk
                     window.Opacity = 0;
                     window.Show();
                     window.NavigateTo(service, target);
+                    bool select = fixture || System.IO.Path.GetFileName(dataDir) == "real-user-data";
+                    if (select && cycle == 0) ClickTask(window, cycle);
                     await Until(() => window.CurrentPageUrl != null, "The app page did not load");
                     var view = window.Controls.OfType<WebView2>().Single();
                     var core = view.CoreWebView2;
+                    if (select)
+                    {
+                        if (cycle == 1) ClickTask(window, cycle);
+                        var desired = cycle == 0 ? "webdesk-fixture-1" : "webdesk-fixture-2";
+                        bool selected = false;
+                        for (int attempt = 0; attempt < 100 && !selected; attempt++) {
+                            selected = await core.ExecuteScriptAsync("window.webdeskTestSelected === '" + desired + "'") == "true";
+                            if (!selected) await Task.Delay(120);
+                        }
+                        Check(selected, "Workspace did not select the requested session");
+                        Console.WriteLine("Selected session via " + (fixture ? "WebView2 fixture" : "DSH uiWorkspace"));
+                    }
                     if (cycle == 0)
                     {
                         if (fixture) await core.ExecuteScriptAsync(

@@ -26,7 +26,16 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   fs.mkdirSync(pkg, { recursive: true });
   for (const item of ["package.json", "lib", "cordis.patch.yml"])
     fs.cpSync(path.join(root, item), path.join(pkg, item), { recursive: true });
-  fs.copyFileSync(path.join(root, "cordis.patch.yml"), path.join(profile, "cordis.patch.yml"));
+  fs.writeFileSync(path.join(profile, "package.json"), JSON.stringify({
+    name: "webdesk-test", private: true,
+    dependencies: { "dsh-webdesk": JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8")).version },
+    dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "dsh-webdesk"] } }
+  }));
+  const client = path.join(pkg, "lib", "client.js");
+  const select = "wctx.uiWorkspace.openSession(data.id);";
+  const code = fs.readFileSync(client, "utf8");
+  assert.ok(code.includes(select));
+  fs.writeFileSync(client, code.replace(select, select + " window.webdeskTestSelected = data.id;"));
   const marker = path.join(home, "services.txt");
   // Register two inert promises in the real job registry of the isolated managed
   // instance. Short jobs exercise event delivery between reconciliation ticks.
@@ -34,7 +43,19 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   const plugin = fs.readFileSync(host, "utf8");
   const hook = 'ctx.inject(["jobs"], jctx => {';
   assert.ok(plugin.includes(hook));
-  fs.writeFileSync(host, plugin.replace(hook, hook + `
+  const readySessions = path.join(home, "test-sessions.txt");
+  const withSessions = plugin.replace('  const activeTurns = new Set();', `
+    if (!launchedByWebDesk) ctx.inject(["sessionController"], sc => {
+      Promise.resolve(sc.get("loader")?.await?.()).then(async () => {
+        for (const id of ["webdesk-fixture-1","webdesk-fixture-2"]) {
+          await sc.sessionController.create({ sessionId: id, cwd: process.cwd() });
+        }
+        mark(${JSON.stringify(readySessions)}, "ready");
+      }).catch(e => mark(${JSON.stringify(readySessions)}, e.name));
+    });
+    const activeTurns = new Set();
+  `);
+  fs.writeFileSync(host, withSessions.replace(hook, hook + `
     if (launchedByWebDesk) {
       // This empty profile has no agent composition to control unowned jobs.
       jctx.jobs.attachController("webdesk-test");
@@ -98,6 +119,8 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     assert.equal((await state()).attached, false);
     assert.equal(server.exitCode, null);
     t.diagnostic("One terminal backend remained responsive after the tray disconnected");
+    await until(() => fs.existsSync(readySessions), "No session creation callbacks");
+    assert.equal(fs.readFileSync(readySessions, "utf8"), "ready");
     await measure(address);
     assert.equal((await state()).attached, false);
     const bytes = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
@@ -107,7 +130,7 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     await new Promise((resolve, reject) => next.once("error", reject).listen(0, "127.0.0.1", resolve));
     const secondPort = next.address().port;
     await new Promise(resolve => next.close(resolve));
-    fs.writeFileSync(path.join(runtime, "settings.json"), JSON.stringify({ port: secondPort, silentStart: "always" }));
+    fs.writeFileSync(path.join(runtime, "settings.json"), JSON.stringify({ port: secondPort, silentStart: "always", notifyEnabled: false }));
     const previous = log().length;
     tray = spawn(exe, ["--no-open"], opts);
     await until(() => /已就绪|ERROR/.test(log().slice(previous)), "WebDesk did not start its own backend");
@@ -123,8 +146,19 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     signal("--release");
     assert.deepEqual(pids(), [server.pid, owned]);
     assert.ok(alive(owned));
+    // This PID was recorded by our own disposable profile. Exercise unexpected exit.
+    const offset = log().length;
+    process.kill(owned);
+    await until(() => log().slice(offset).includes("已恢复受管服务"), "No automatic recovery after crash");
+    const replacement = pids()[2];
+    assert.equal(pids().length, 3);
+    assert.ok(replacement !== owned && alive(replacement) && !alive(owned));
+    assert.ok(alive(server.pid));
     signal("--stop");
-    await until(() => tray.exitCode !== null && !alive(owned), "Owned service did not stop");
+    await until(() => tray.exitCode !== null && !alive(replacement), "Owned service did not stop");
+    await delay(2400);
+    assert.equal(pids().length, 3);
+    t.diagnostic("Recovered the failed managed backend once. Manual exit did not restart it");
     assert.equal(server.exitCode, null);
     t.diagnostic("Silent repeat launch and release retained the owned PID. Stop ended only that PID");
     assert.doesNotMatch(log(), /[?&]token=[a-z0-9]{12}/i);

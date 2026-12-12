@@ -7,6 +7,27 @@ using System.Windows.Forms;
 
 namespace DshWebDesk
 {
+    internal sealed class TrayTaskRow
+    {
+        public string SessionId, Title, Category;
+        public bool Waiting;
+
+        public static TrayTaskRow From(Dictionary<string, object> item, int number)
+        {
+            Func<string, string> text = key => item.ContainsKey(key) ? item[key] as string ?? "" : "";
+            var kind = text("kind");
+            var id = text("sessionId");
+            var label = text("label");
+            var badge = text("badge");
+            var category = kind == "approval" ? "待审批" : kind == "plan" ? "审阅计划" :
+                kind == "job" ? "后台作业" : kind == "running" ? "运行中" : "待回复";
+            if (label.Length == 0) label = id.Length > 0 ? "会话 " + id.Substring(0, Math.Min(8, id.Length)) : "任务 " + number;
+            return new TrayTaskRow { SessionId = id.Length <= 256 ? id : "",
+                Title = label + (badge.Length > 0 ? " · " + badge : ""),
+                Category = category, Waiting = kind != "job" && kind != "running" };
+        }
+    }
+
     internal sealed class TrayPopupItem
     {
         public string Kind; // "header" | "metrics" | "action" | "separator"
@@ -18,6 +39,7 @@ namespace DshWebDesk
         public bool IsDanger;
         public Color DotColor;
         public Action OnClick;
+        public bool IsTask, KeepOpen;
         public Rectangle Bounds;
     }
 
@@ -90,6 +112,35 @@ namespace DshWebDesk
         {
             base.OnHandleCreated(e);
             NativeUi.ApplyPopupChrome(Handle, _pal.Dark, _pal.Border);
+        }
+
+        private const int PageSize = 4;
+        private int _taskPage;
+
+        public void SetTasks(List<TrayTaskRow> rows, Action<TrayTaskRow> open)
+        {
+            int bottom = Bottom;
+            _items.RemoveAll(item => item.IsTask);
+            _hoverIndex = -1;
+            int first = _items.FindIndex(item => item.Kind == "action");
+            if (first < 0) return;
+            int pages = (rows.Count + PageSize - 1) / PageSize;
+            if (_taskPage >= pages) _taskPage = 0;
+            for (int i = _taskPage * PageSize; i < Math.Min(rows.Count, (_taskPage + 1) * PageSize); i++)
+            {
+                var row = rows[i];
+                _items.Insert(first++, new TrayPopupItem { Kind = "action", IsTask = true,
+                    IconKind = row.Waiting ? "waiting" : "task", Label = row.Title, Secondary = row.Category,
+                    Enabled = row.SessionId.Length > 0, OnClick = () => open(row) });
+            }
+            if (pages > 1)
+                _items.Insert(first++, new TrayPopupItem { Kind = "action", IsTask = true, KeepOpen = true,
+                    Label = "下一页任务", Secondary = (_taskPage + 1) + " / " + pages,
+                    OnClick = () => { _taskPage = (_taskPage + 1) % pages; SetTasks(rows, open); } });
+            if (rows.Count > 0) _items.Insert(first, new TrayPopupItem { Kind = "separator", IsTask = true });
+            ComputeLayout();
+            if (Visible) Top = Math.Max(Screen.FromControl(this).WorkingArea.Top + S(4), bottom - Height);
+            Invalidate();
         }
 
         private void ComputeLayout()
@@ -233,8 +284,9 @@ namespace DshWebDesk
 
         private void TriggerItem(TrayPopupItem item)
         {
+            if (!item.Enabled) return;
             var cb = item.OnClick;
-            Close();
+            if (!item.KeepOpen) Close();
             if (cb != null) cb();
         }
 
@@ -424,7 +476,14 @@ namespace DshWebDesk
                 pen.EndCap = LineCap.Round;
                 pen.LineJoin = LineJoin.Round;
 
-                if (kind == "window")
+                if (kind == "waiting" || kind == "task")
+                {
+                    pen.Color = kind == "waiting" ? Color.FromArgb(224, 146, 30) : Color.FromArgb(46, 151, 218);
+                    g.DrawEllipse(pen, cx - 4.6f * u, cy - 4.6f * u, 9.2f * u, 9.2f * u);
+                    g.DrawLine(pen, cx, cy - 2.5f * u, cx, cy);
+                    g.DrawLine(pen, cx, cy, cx + 2f * u, cy + 1.3f * u);
+                }
+                else if (kind == "window")
                 {
                     var rect = new RectangleF(cx - 5.4f * u, cy - 4.4f * u, 10.8f * u, 8.8f * u);
                     using (var path = NativeUi.CreateRoundedRectPath(rect, 2.0f * u))

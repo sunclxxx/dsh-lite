@@ -285,6 +285,16 @@ describe("Settings sanitization & atomic persistence", () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(tmpHome, "dsh-desk", "settings.json"))).port, 4432);
   });
 
+  it("persists recovery and on-demand overrides independently and rejects invalid values", () => {
+    assert.equal(loadSettings().lazyWindowsMcp, true);
+    assert.equal(loadSettings().recoverBackend, true);
+    saveSettings({ lazyWindowsMcp: false });
+    assert.equal(loadSettings().recoverBackend, true);
+    saveSettings({ recoverBackend: false, lazyWindowsMcp: "true" });
+    assert.equal(loadSettings().lazyWindowsMcp, false);
+    assert.equal(loadSettings().recoverBackend, false);
+  });
+
   it("saves settings atomically without leaving temporary files behind", () => {
     const saved = saveSettings({ port: 4123, notifySound: false, silentStart: "off" });
     assert.equal(saved.port, 4123);
@@ -308,6 +318,35 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     capturedNotify.length = 0;
     capturedConfig.length = 0;
     capturedDismiss.length = 0;
+  });
+
+  it("lists pending requests by session even when muted, and removes only resolved rows", async () => {
+    saveSettings({ ...DEFAULT_SETTINGS, notifyEnabled: false });
+    const h = createMockPlugin();
+    const session = h.listeners.get("session/event")[0].fn;
+    const approval = h.listeners.get("approval/request")[0].fn;
+    const ask = h.listeners.get("user-questions/request")[0].fn;
+    session({ id: "one" }, { type: "session/title", data: { title: "First" } });
+    session({ id: "one" }, { type: "turn/start" });
+    session({ id: "two" }, { type: "turn/start" });
+    let allow, reply;
+    const pending = approval({ agent: {id:"one"}, toolName:"Build", reason:"private input" },
+      () => new Promise(resolve => { allow = resolve; }));
+    const plan = ask({ agent: {id:"two"}, questions:[{ intent:{kind:"plan-review"}, question:"private plan" }] },
+      () => new Promise(resolve => { reply = resolve; }));
+    const tasks = () => capturedConfig.at(-1).tasks;
+    assert.deepEqual(tasks().map(t=>t.kind), ["approval","plan"]);
+    assert.equal(tasks()[0].label,"First");
+    assert.equal(tasks()[0].sessionId,"one");
+    assert.doesNotMatch(JSON.stringify(tasks()), /private/);
+    reply({});
+    await plan;
+    assert.deepEqual(tasks().map(t=>t.kind), ["approval","running"]);
+    allow("rejected");
+    await pending;
+    session({ id: "one" }, { type: "turn/end" });
+    session({ id: "two" }, { type: "turn/end" });
+    assert.deepEqual(tasks(), []);
   });
 
   it("counts muted approvals and questions, including a rejected handler, without showing cards", async () => {

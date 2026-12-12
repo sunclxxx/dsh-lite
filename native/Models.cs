@@ -21,6 +21,8 @@ namespace DshWebDesk
         public int port = 3080;
         public string silentStart = "startup"; // startup | always | off
         public bool releaseOnClose = true;
+        public bool recoverBackend = true;
+        public bool lazyWindowsMcp = true;
         public string dshThemeMode = "system"; // system | dark | light
         public bool notifyEnabled = true;
         public bool notifyOnApproval = true;
@@ -196,6 +198,8 @@ namespace DshWebDesk
             {
                 silentStart = "always";
             }
+            if (dict.TryGetValue("recoverBackend", out v) && v is bool) recoverBackend = (bool)v;
+            if (dict.TryGetValue("lazyWindowsMcp", out v) && v is bool) lazyWindowsMcp = (bool)v;
             if (dict.TryGetValue("releaseOnClose", out v) && v is bool) releaseOnClose = (bool)v;
             if (dict.TryGetValue("dshThemeMode", out v) && v is string)
             {

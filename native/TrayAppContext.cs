@@ -122,7 +122,7 @@ namespace DshWebDesk
             _toasts = new NativeWindowsToastManager(
                 _runtimeDir, key, settings.profile,
                 WriteLog,
-                () => RunOnUi(ShowOrRestoreMainWindow),
+                id => RunOnUi(() => OpenSession(id)),
                 (reqId, dec) => RunOnUi(() => SendToastDecision(reqId, dec)),
                 (title, msg, icon) => RunOnUi(() => { try { _trayIcon.ShowBalloonTip(4000, title, msg, icon); } catch { } }));
 
@@ -264,6 +264,7 @@ namespace DshWebDesk
             };
 
             _activePopup = new WebDeskTrayPopup(items, _settings.ResolveDarkMode());
+            _activePopup.SetTasks(_tasks, OpenTask);
             RefreshMetrics();
             SampleMemory();
             _metricsTimer.Interval = 2000;
@@ -576,6 +577,48 @@ namespace DshWebDesk
             });
         }
 
+        private readonly RestartBudget _restartBudget = new RestartBudget();
+        private System.Windows.Forms.Timer _retry;
+        private bool _recovering;
+
+        private void CancelRetry()
+        {
+            if (_retry == null) return;
+            _retry.Stop();
+            _retry.Dispose();
+            _retry = null;
+        }
+
+        private void HandleServiceLoss(string message, bool allowRecovery)
+        {
+            bool first = !_recovering;
+            StopDshProcess();
+            int seconds = allowRecovery && _settings.recoverBackend && !_isExiting
+                ? _restartBudget.NextDelay(DateTime.UtcNow) : 0;
+            if (seconds == 0)
+            {
+                _recovering = false;
+                ReportStartupFailure(message + " 请从托盘手动重启服务。");
+                return;
+            }
+            _recovering = true;
+            var generation = _dshGeneration;
+            var notice = message + " " + seconds + " 秒后尝试恢复服务，已中断的任务不会自动重放。";
+            WriteLog("[WARN] " + notice);
+            UpdateStatus("正在恢复", notice, Color.FromArgb(245, 158, 11));
+            _startupError = notice;
+            if (_mainWindow != null) _mainWindow.SetStartupError(notice);
+            if (first && _settings.notifyEnabled) ShowLocalToast("warning", "后台服务异常退出", notice);
+            _retry = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
+            _retry.Tick += (s, e) =>
+            {
+                if (generation != _dshGeneration || _isExiting) return;
+                CancelRetry();
+                StartDsh(0, true);
+            };
+            _retry.Start();
+        }
+
         private void ReportStartupFailure(string message)
         {
             _startupError = message;
@@ -599,6 +642,8 @@ namespace DshWebDesk
             _serviceUri = url;
             _activePort = url.Port;
             _isReady = true;
+            if (_recovering) WriteLog("[INFO] 已恢复受管服务，请核对中断的任务。");
+            _recovering = false;
             _startupError = null;
             WriteLog("[INFO] dsh Web 服务已就绪: " + url.GetLeftPart(UriPartial.Authority));
             RefreshServiceStatus();
@@ -626,9 +671,11 @@ namespace DshWebDesk
             ReportStartupFailure("终端服务已断开。可从托盘重新启动服务。");
         }
 
-        private async void StartDsh(int attachPort = 0)
+        private async void StartDsh(int attachPort = 0, bool recovery = false)
         {
             StopDshProcess();
+            _recovering = recovery;
+            if (!recovery) _restartBudget.Reset();
             int generation = _dshGeneration;
             _serviceUri = null;
             _startupError = null;
@@ -641,7 +688,7 @@ namespace DshWebDesk
             UpdateStatus("正在启动", "正在连接本地服务...", Color.FromArgb(148, 163, 184));
             try
             {
-                var bridge = await WebBridge.ConnectAsync(_runtimeDir, profile, requested);
+                var bridge = recovery ? null : await WebBridge.ConnectAsync(_runtimeDir, profile, requested);
                 if (_isExiting || generation != _dshGeneration)
                 {
                     if (bridge != null) bridge.Dispose();
@@ -686,6 +733,22 @@ namespace DshWebDesk
             var extraArgs = string.IsNullOrWhiteSpace(_settings.extraArgs) ? "" : " " + _settings.extraArgs.Trim();
             var dshArgs = string.Format("--profile {0} --no-open --host {1} --port {2}{3}",
                 QuoteIfNeeded(profile), TraySettings.FormatHostForBindArg(host), port, extraArgs);
+            if (_settings.lazyWindowsMcp && extraArgs.IndexOf("--patch", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                try
+                {
+                    var overlay = McpOverlay.Create(_runtimeDir, profile);
+                    if (overlay != null)
+                    {
+                        dshArgs = "--patch " + QuoteIfNeeded(overlay) + " " + dshArgs;
+                        WriteLog("[INFO] Windows MCP 按需启动已配置。");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    WriteLog("[WARN] MCP 按需配置不可用，保留原有配置。" + ex.GetType().Name);
+                }
+            }
             var psi = BuildDshStartInfo(dshArgs);
             if (psi == null)
             {
@@ -722,13 +785,8 @@ namespace DshWebDesk
             };
             proc.Exited += (s, e) => RunForService(generation, () =>
             {
-                var message = "dsh 已退出（退出码 " + proc.ExitCode + "），可从托盘查看日志或重启服务。";
-                StopDshProcess();
-                _startupError = message;
-                WriteLog("[WARN] " + message);
-                UpdateStatus("已停止", message, Color.FromArgb(239, 68, 68));
-                if (_mainWindow != null) _mainWindow.SetStartupError(message);
-                ShowLocalToast("error", "后台服务已停止", message);
+                var code = proc.ExitCode;
+                HandleServiceLoss("dsh 已退出（退出码 " + code + "）。", code != 0 && (_isReady || _recovering));
             });
 
             try
@@ -744,15 +802,15 @@ namespace DshWebDesk
                 _startupTimer.Tick += (s, e) =>
                 {
                     CancelStartupTimer();
-                    ReportStartupFailure("等待 dsh 输出 Web 就绪地址超时。请从托盘查看运行日志。");
+                    if (_recovering) HandleServiceLoss("服务恢复超时。", true);
+                    else ReportStartupFailure("等待 dsh 输出 Web 就绪地址超时。请从托盘查看运行日志。");
                 };
                 _startupTimer.Start();
             }
             catch (Exception ex)
             {
-                StopDshProcess();
+                HandleServiceLoss("启动进程失败: " + ex.Message, _recovering);
                 proc.Dispose();
-                ReportStartupFailure("启动进程失败: " + ex.Message);
             }
         }
 
@@ -884,6 +942,7 @@ namespace DshWebDesk
                     ownsPixelPng: true, initialSubtitle: _isReady ? "正在加载界面..." : "正在启动本地服务...");
                 _mainWindow = window;
                 window.BrowserFailed += () => RecoverWindow(window);
+                window.SessionOpenFailed += () => ShowLocalToast("warning", "未能定位会话", "请在主窗口中查看任务。");
                 _windowNeedsNavigation = true;
                 if (_startupError != null) window.SetStartupError(_startupError);
                 window.FormClosing += (s, e) =>
@@ -1062,10 +1121,13 @@ namespace DshWebDesk
 
         private void StopDshProcess()
         {
+            CancelRetry();
             Interlocked.Increment(ref _dshGeneration);
             CancelStartupTimer();
             _isReady = false;
             if (_bridge != null) { _bridge.Dispose(); _bridge = null; }
+            _tasks.Clear();
+            if (_activePopup != null && !_activePopup.IsDisposed) _activePopup.SetTasks(_tasks, OpenTask);
             _activeTurns = 0;
             _activeJobs = _waitingRequests = 0;
             _partialActivity = false;

@@ -109,7 +109,7 @@ namespace DshWebDesk
 
         private readonly string _appPngPath;
         private readonly Action<string> _log;
-        private readonly Action _onOpenWindow;
+        private readonly Action<string> _onOpenWindow;
         private readonly Action<string, string> _onDecision;
         private readonly Action<string, string, ToolTipIcon> _fallbackBalloon;
         private readonly object _lock = new object();
@@ -127,7 +127,7 @@ namespace DshWebDesk
             string instanceKey,
             string profile,
             Action<string> log,
-            Action onOpenWindow,
+            Action<string> onOpenWindow,
             Action<string, string> onDecision,
             Action<string, string, ToolTipIcon> fallbackBalloon)
         {
@@ -238,7 +238,10 @@ namespace DshWebDesk
             {
                 string duration = (canDecide || payload.urgent || kind == "error") ? "long" : "short";
                 var sb = new StringBuilder();
-                sb.Append("<toast duration=\"").Append(duration).Append("\" launch=\"action=open\">");
+                string launch = "action=open";
+                if (!string.IsNullOrEmpty(payload.sessionId) && payload.sessionId.Length <= 256)
+                    launch += "&sessionId=" + Uri.EscapeDataString(payload.sessionId);
+                sb.Append("<toast duration=\"").Append(duration).Append("\" launch=\"").Append(EscapeXml(launch)).Append("\">");
                 sb.Append("<visual><binding template=\"ToastGeneric\">");
                 sb.Append("<text>").Append(EscapeXml(headline)).Append("</text>");
                 sb.Append("<text>").Append(EscapeXml(body)).Append("</text>");
@@ -346,7 +349,7 @@ namespace DshWebDesk
 
         private void HandleActivatedArguments(string args)
         {
-            string action = "open";
+            string action = "open", sessionId = "";
             string requestId = "";
             if (!string.IsNullOrEmpty(args))
             {
@@ -365,6 +368,7 @@ namespace DshWebDesk
                     }
                     if (k.Equals("action", StringComparison.OrdinalIgnoreCase)) action = v.ToLowerInvariant();
                     else if (k.Equals("requestId", StringComparison.OrdinalIgnoreCase)) requestId = v;
+                    else if (k.Equals("sessionId", StringComparison.OrdinalIgnoreCase) && v.Length <= 256) sessionId = v;
                 }
             }
 
@@ -385,7 +389,7 @@ namespace DshWebDesk
                 return;
             }
 
-            if (_onOpenWindow != null) _onOpenWindow();
+            if (action == "open" && _onOpenWindow != null) _onOpenWindow(sessionId);
         }
 
         private void CleanupTrackedToast(string tag, ToastNotification toast)

@@ -14,6 +14,7 @@ namespace DshWebDesk
     {
         internal bool ProbeReady { get { return _isReady; } }
         internal int ProbePending { get { return WaitingCount; } }
+        internal int ProbeRows { get { return _tasks.Count(row => row.Waiting && row.SessionId.StartsWith("WD-")); } }
         internal int ProbeTurns { get { return _activeTurns; } }
         internal bool ProbeMemory { get { return _memory != null && _memory.Shell > 0 && _memory.Service > 0; } }
         internal void EndProbe() { ExitApplication(); }
@@ -74,6 +75,7 @@ namespace DshWebDesk
                                 entries.Length, tray.ProbePending, tray.ProbeTurns, tray.ProbeMemory);
                             if (last != state) { Console.WriteLine(state); last = state; }
                             Console.Out.Flush();
+                            if (tray.ProbeRows != tray.ProbePending) return;
                             if (!both && entries.Length == 2 && tray.ProbePending == 2 && tray.ProbeTurns == 2)
                             {
                                 if (entries[0].Tag == entries[1].Tag) throw new Exception("Duplicate Windows tag");
@@ -134,6 +136,8 @@ namespace DshWebDesk
             if (server != "\"" + Application.ExecutablePath + "\" --toast-activated --profile webdesk-test") return 5;
             var toast = ToastNotificationManager.History.GetHistory(app)
                 .Single(item => item.Group == "dsh-webdesk" && item.Content.GetXml().Contains(marker));
+            string launch = toast.Content.DocumentElement.GetAttribute("launch");
+            if (launch != "action=open&sessionId=" + marker) throw new Exception("Wrong notification session");
             var actions = toast.Content.GetElementsByTagName("action");
             var args = actions.Select(a => a.Attributes.GetNamedItem("arguments").NodeValue.ToString())
                 .Single(a => a.StartsWith("action=" + choice + "&requestId=", StringComparison.Ordinal));

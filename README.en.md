@@ -55,6 +55,19 @@ Silent start can apply only at login, always, or never. In always-silent mode, d
 
 WebDesk connects to a local loopback service running the plugin via a Windows named pipe. Start menu launches look for the configured port, profile and `DSH_HOME`. Use **Open in DSH WebDesk** from the relevant web session when the port differs. A tray already running for this profile will be activated. Check the port if WebDesk cannot confirm that the current session was attached. An independent launch can use another port when an unrelated program occupies the configured port.
 
+### Return to a session
+
+Right-click the tray icon to see approvals, plan reviews and questions ahead of running tasks. The list shows four rows per page, up to 100 rows, even when notifications are muted. Click a row or the body of a Windows notification to open its session. Jobs without a session show status only. Navigation never approves a request.
+
+### On-demand startup and crash recovery
+
+Version 2.2.0 adds two options under the tray settings. Both are enabled by default.
+
+- **Start Windows MCP on demand** applies to a tray-managed backend with a standard installer-generated local stdio bridge. Initial discovery briefly runs Windows MCP and saves the tool catalogue. A small relay then serves the catalogue until a tool is used. The server stays up after first use. Excluded tools stay excluded. Restart the managed service after changing this setting.
+- **Recover after a backend crash** applies once a tray-owned server has become ready. WebDesk retries after 2, 5 and 15 seconds, up to three attempts in five minutes. Use the tray to restart manually after that. Review interrupted work in the session. WebDesk never resubmits tool calls or approvals.
+
+Manual exit, a failed initial startup, normal shutdown and terminal-managed servers do not trigger recovery. The backend stays up when idle.
+
 ## CLI and data
 
 Run these commands in the source directory. For an installed profile, use `.\node_modules\.bin\dsh-webdesk.cmd` in the web profile directory.

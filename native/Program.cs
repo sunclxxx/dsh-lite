@@ -40,12 +40,19 @@ namespace DshWebDesk
                 };
 
                 using (var popup = new WebDeskTrayPopup(items, dark, 1.0f))
-                using (var bmp = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
                 {
-                    popup.UpdateMetrics("运行中 · 3080", "前端已休眠", Color.FromArgb(34, 197, 94), "3", 2,
-                        new MemorySample { Shell = 25L << 20, Service = 345L << 20, Helpers = 143L << 20 }, false, 2, 1);
-                    popup.RenderToBitmap(bmp, 3);
-                    bmp.Save(Path.Combine(outDir, "preview_menu_" + suffix + ".png"), ImageFormat.Png);
+                    popup.SetTasks(new List<TrayTaskRow> {
+                        new TrayTaskRow { Title = "整理项目文档 · Edit", Category = "待审批", Waiting = true, SessionId = "1" },
+                        new TrayTaskRow { Title = "数据分析方案", Category = "待回复", Waiting = true, SessionId = "2" },
+                        new TrayTaskRow { Title = "运行测试 · npm", Category = "后台作业", SessionId = "3" }
+                    }, row => {});
+                    using (var bmp = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
+                    {
+                        popup.UpdateMetrics("运行中 · 3080", "前端已休眠", Color.FromArgb(34, 197, 94), "3", 2,
+                            new MemorySample { Shell = 25L << 20, Service = 345L << 20, Helpers = 143L << 20 }, false, 2, 1);
+                        popup.RenderToBitmap(bmp, 3);
+                        bmp.Save(Path.Combine(outDir, "preview_menu_" + suffix + ".png"), ImageFormat.Png);
+                    }
                 }
 
                 var rtDir = ResolveRuntimeDir();

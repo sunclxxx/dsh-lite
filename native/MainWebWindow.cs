@@ -76,6 +76,55 @@ namespace DshWebDesk
         private Uri _serviceOrigin;
         public string CurrentPageUrl { get; private set; }
         public event Action BrowserFailed;
+        public event Action SessionOpenFailed;
+        private string _requestedSession;
+        private int _selectionSerial;
+        private bool _workspaceReady;
+        private readonly System.Windows.Forms.Timer _selectionTimeout = new System.Windows.Forms.Timer { Interval = 20000 };
+
+        public void SelectSession(string id)
+        {
+            if (string.IsNullOrEmpty(id) || id.Length > 256 || IsDisposed) return;
+            _requestedSession = id;
+            _selectionSerial++;
+            _selectionTimeout.Stop();
+            _selectionTimeout.Tick -= SelectionTimedOut;
+            _selectionTimeout.Tick += SelectionTimedOut;
+            _selectionTimeout.Start();
+            SendSelection();
+        }
+
+        private void SelectionTimedOut(object sender, EventArgs e)
+        {
+            _selectionTimeout.Stop();
+            _requestedSession = null;
+            if (SessionOpenFailed != null) SessionOpenFailed();
+        }
+
+        private void SendSelection()
+        {
+            if (!_workspaceReady || _requestedSession == null || !_webViewReady || IsDisposed) return;
+            var core = _webView.CoreWebView2;
+            if (!TraySettings.IsSameWebOrigin(_serviceOrigin, core.Source)) return;
+            var message = new { type = "webdesk.openSession", id = _requestedSession, serial = _selectionSerial };
+            core.PostWebMessageAsJson(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(message));
+        }
+
+        // The page may only acknowledge a pending navigation. No native commands or decisions.
+        private void OnWorkspaceMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (IsDisposed || !TraySettings.IsSameWebOrigin(_serviceOrigin, e.Source)) return;
+            string message;
+            try { message = e.TryGetWebMessageAsString(); } catch { return; }
+            if (message == "webdesk.ready") { _workspaceReady = true; SendSelection(); }
+            else if (_requestedSession != null && message == "webdesk.opened:" + _selectionSerial)
+            {
+                _selectionTimeout.Stop();
+                _requestedSession = null;
+            }
+            else if (_requestedSession != null && message == "webdesk.failed:" + _selectionSerial)
+                SelectionTimedOut(sender, e);
+        }
         private bool _wasMaximized;
         private Rectangle _savedNormalBounds;
         private Rectangle _lastNormalBounds;
@@ -93,6 +142,7 @@ namespace DshWebDesk
             bool ownsPixelPng = false,
             string initialSubtitle = null)
         {
+            Disposed += (s, e) => _selectionTimeout.Dispose();
             _iconFilePath = iconFilePath;
             _userDataDir = userDataDir;
             _stateFilePath = Path.Combine(userDataDir, "window-state.txt");
@@ -496,6 +546,7 @@ namespace DshWebDesk
         {
             if (!TraySettings.IsSameWebOrigin(service, url)) return;
             _serviceOrigin = service;
+            _workspaceReady = false;
             _pendingUrl = url;
             CurrentPageUrl = null;
             if (_splash != null) _splash.SetSubtitle("正在加载界面...");
@@ -559,7 +610,8 @@ namespace DshWebDesk
                 core.Settings.AreDefaultContextMenusEnabled = true;
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.IsZoomControlEnabled = true;
-                core.Settings.IsWebMessageEnabled = false;
+                core.Settings.IsWebMessageEnabled = true;
+                core.WebMessageReceived += OnWorkspaceMessage;
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.IsGeneralAutofillEnabled = false;
                 core.Settings.IsPasswordAutosaveEnabled = false;
@@ -576,7 +628,7 @@ namespace DshWebDesk
 
                 core.NavigationStarting += (s, e) =>
                 {
-                    if (TraySettings.IsSameWebOrigin(_serviceOrigin, e.Uri)) return;
+                    if (TraySettings.IsSameWebOrigin(_serviceOrigin, e.Uri)) { _workspaceReady = false; return; }
                     e.Cancel = true;
                     if (e.IsUserInitiated && !e.IsRedirected) OpenExternalLink(e.Uri);
                 };

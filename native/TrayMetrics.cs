@@ -113,9 +113,41 @@ namespace DshWebDesk
             return value is int ? Math.Max(0, (int)value) : 0;
         }
 
+        private readonly List<TrayTaskRow> _tasks = new List<TrayTaskRow>();
+
+        private void OpenTask(TrayTaskRow row)
+        {
+            if (!_isReady || !_tasks.Contains(row)) return;
+            OpenSession(row.SessionId);
+        }
+
+        private void OpenSession(string id)
+        {
+            if (_isExiting) return;
+            ShowOrRestoreMainWindow();
+            if (!string.IsNullOrEmpty(id) && _mainWindow != null) _mainWindow.SelectSession(id);
+        }
+
+        private void ReadTasks(Dictionary<string, object> data)
+        {
+            object raw;
+            if (!data.TryGetValue("tasks", out raw)) return;
+            data.Remove("tasks");
+            var rows = raw as System.Collections.IEnumerable;
+            _tasks.Clear();
+            if (rows != null) foreach (var obj in rows)
+            {
+                var entry = obj as Dictionary<string, object>;
+                if (entry == null || _tasks.Count >= 100) break;
+                _tasks.Add(TrayTaskRow.From(entry, _tasks.Count + 1));
+            }
+            if (_activePopup != null && !_activePopup.IsDisposed) _activePopup.SetTasks(_tasks, OpenTask);
+        }
+
         private void ReadActivity(Dictionary<string, object> data)
         {
             if (!data.ContainsKey("activeTurns")) return;
+            ReadTasks(data);
             _activeTurns = TakeCount(data, "activeTurns");
             _activeJobs = TakeCount(data, "activeJobs");
             _waitingRequests = TakeCount(data, "waitingRequests");
