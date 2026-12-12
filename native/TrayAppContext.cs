@@ -105,7 +105,7 @@ namespace DshWebDesk
                 else if (key == "web" && Directory.Exists(lite)) _webViewDataDir = lite;
             }
 
-            _appIconPath = ResolveIconPath();
+            _appIconPath = Path.Combine(_runtimeDir, "app.ico");
             _appIcon = NativeUi.LoadManagedIcon(_appIconPath, 32) ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
             _traySmallIcon = NativeUi.LoadManagedIcon(_appIconPath, 16) ?? _appIcon;
 
@@ -168,17 +168,6 @@ namespace DshWebDesk
                 bool dark = _settings.ResolveDarkMode();
                 if (_mainWindow != null && !_mainWindow.IsDisposed) _mainWindow.ApplyTheme(dark);
             });
-        }
-
-        private string ResolveIconPath()
-        {
-            var custom = Path.Combine(_runtimeDir, "custom.ico");
-            if (File.Exists(custom)) return custom;
-            var app = Path.Combine(_runtimeDir, "app.ico");
-            if (File.Exists(app)) return app;
-            var tray = Path.Combine(_runtimeDir, "tray.ico");
-            if (File.Exists(tray)) return tray;
-            return null;
         }
 
         private void ShowTrayPopup()

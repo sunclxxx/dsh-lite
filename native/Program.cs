@@ -58,15 +58,11 @@ namespace DshWebDesk
                 var rtDir = ResolveRuntimeDir();
                 var appIcoPath = Path.Combine(rtDir, "app.ico");
                 var appPngPath = Path.Combine(rtDir, "app-256.png");
-                var logoLightPath = Path.Combine(rtDir, "logo-light.png");
-                var logoDarkPath = Path.Combine(rtDir, "logo-dark.png");
                 Image appPng = File.Exists(appPngPath) ? Image.FromFile(appPngPath) : null;
-                Image logoL = File.Exists(logoLightPath) ? Image.FromFile(logoLightPath) : null;
-                Image logoD = File.Exists(logoDarkPath) ? Image.FromFile(logoDarkPath) : null;
                 try
                 {
                     using (var ico = NativeUi.LoadManagedIcon(appIcoPath, 32))
-                    using (var titleBar = new WebDeskTitleBar(dark, null, null, null, 1.0f, lockDpi: true, logoLight: logoL, logoDark: logoD, ownsLogos: false))
+                    using (var titleBar = new WebDeskTitleBar(dark, null, null, null, 1.0f, lockDpi: true, icon: ico))
                     using (var splash = new WebDeskSplashPanel(ico, appPng, dark, 1.0f, lockDpi: true, ownsPixelPng: false))
                     using (var bmp = new Bitmap(520, 300, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(bmp))
@@ -90,8 +86,6 @@ namespace DshWebDesk
                 finally
                 {
                     if (appPng != null) appPng.Dispose();
-                    if (logoL != null) logoL.Dispose();
-                    if (logoD != null) logoD.Dispose();
                 }
             }
         }

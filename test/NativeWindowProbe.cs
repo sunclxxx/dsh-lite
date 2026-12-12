@@ -12,6 +12,9 @@ namespace DshWebDesk
     // Runs on a WinForms message loop with a disposable browser profile and no tray registration.
     internal static class NativeWindowProbe
     {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
         private static void Check(bool condition, string message)
         {
             if (!condition) throw new InvalidOperationException(message);
@@ -152,12 +155,18 @@ namespace DshWebDesk
             for (int cycle = 0; cycle < 2; cycle++)
             {
                 bool releaseOnClose = cycle == 1;
-                using (var window = new MainWebWindow(null, null, null, dataDir, () => releaseOnClose,
+                var iconPath = Environment.GetEnvironmentVariable("DSH_WEBDESK_PROBE_ICON");
+                using (var icon = NativeUi.LoadManagedIcon(iconPath, 32))
+                using (var window = new MainWebWindow(icon, iconPath, null, dataDir, () => releaseOnClose,
                     () => false, Console.Error.WriteLine))
                 {
                     window.ShowInTaskbar = false;
                     window.Opacity = 0;
                     window.Show();
+                    const int WM_GETICON = 0x007F;
+                    Check(icon != null && SendMessage(window.Handle, WM_GETICON, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero &&
+                        SendMessage(window.Handle, WM_GETICON, (IntPtr)1, IntPtr.Zero) != IntPtr.Zero,
+                        "Expected both small and large window icons");
                     window.NavigateTo(service, target);
                     bool select = fixture || System.IO.Path.GetFileName(dataDir) == "real-user-data";
                     if (select && cycle == 0) ClickTask(window, cycle);
@@ -174,6 +183,10 @@ namespace DshWebDesk
                             if (!selected) await Task.Delay(120);
                         }
                         Check(selected, "Workspace did not select the requested session");
+                        if (!fixture)
+                            Check(await core.ExecuteScriptAsync(
+                                "Array.from(document.querySelectorAll('link[rel~=icon]')).some(i=>i.type==='image/png' && i.href.endsWith('/dsh-webdesk/api/icon.png'))")
+                                == "true", "Missing browser pixel icon");
                         Console.WriteLine("Selected session via " + (fixture ? "WebView2 fixture" : "DSH uiWorkspace"));
                     }
                     if (cycle == 0)

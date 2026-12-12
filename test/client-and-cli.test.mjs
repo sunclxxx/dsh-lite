@@ -288,6 +288,10 @@ describe("Client UI contract (lib/client.js)", () => {
     const pageSlot = registeredSlots.find((s) => s.meta.name === "settings.section");
     assert.ok(iconSlot && pageSlot);
     assert.equal(iconSlot.meta.id, "dsh-webdesk");
+    const [icon] = findNodes(iconSlot.component({ size: 24 }), n => n.type === "img");
+    assert.equal(icon.props.src, "/dsh-webdesk/api/icon.png");
+    assert.equal(icon.props.width, 24);
+    assert.equal(icon.props.height, 24);
     assert.equal(pageSlot.meta.id, "dsh-webdesk");
     assert.equal(pageSlot.meta.order, 85);
     assert.equal(pageSlot.meta.label(), "托盘与提醒");

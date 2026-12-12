@@ -8,6 +8,7 @@ import http from "node:http";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import * as runtimeBuilder from "../lib/runtime-builder.js";
+import { ensurePixelIcons } from "../lib/harness-icon.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -123,12 +124,7 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
       for (const dll of requiredDlls) {
         fs.copyFileSync(path.join(defaultRuntimeDir, dll), path.join(tmpDir, dll));
       }
-      for (const asset of ["app.ico", "app-256.png", "logo-light.png", "logo-dark.png", "tray.ico"]) {
-        const srcAsset = path.join(defaultRuntimeDir, asset);
-        if (fs.existsSync(srcAsset)) {
-          fs.copyFileSync(srcAsset, path.join(tmpRuntimeDir, asset));
-        }
-      }
+      const icon = ensurePixelIcons(tmpRuntimeDir);
 
       const cscArgs = [
         "/nologo",
@@ -139,6 +135,7 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
         "/warnaserror",
         "/utf8output",
         `/out:${tmpExe}`,
+        `/win32icon:${icon}`,
         "/r:System.dll",
         "/r:System.Drawing.dll",
         "/r:System.Windows.Forms.dll",
@@ -179,7 +176,7 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
 
       const relay = path.join(tmpDir, "DshMcpRelay.exe");
       execFileSync(cscPath, ["/nologo", "/target:exe", "/platform:x64", "/optimize+", "/warn:4", "/warnaserror",
-        "/r:System.Web.Extensions.dll", "/out:" + relay, path.join(NATIVE_DIR, "relay", "McpRelay.cs")], { windowsHide: true });
+        "/win32icon:" + icon, "/r:System.Web.Extensions.dll", "/out:" + relay, path.join(NATIVE_DIR, "relay", "McpRelay.cs")], { windowsHide: true });
       if (process.env.DSH_WEBDESK_TEST_MCP) {
         await t.test("discovers, releases and lazily reuses Windows MCP", async t => {
           const { exerciseRelay } = await import("./mcp-relay.mjs");
@@ -194,7 +191,7 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
 
       const runProbe = async (url, dataFolder, extraArgs = []) => {
         const { stdout } = await promisify(execFile)(probeExe, [path.join(tmpDir, dataFolder), ...extraArgs], {
-          env: { ...process.env, DSH_WEBDESK_PROBE_URL: url }, windowsHide: true, timeout: 90000
+          env: { ...process.env, DSH_WEBDESK_PROBE_URL: url, DSH_WEBDESK_PROBE_ICON: icon }, windowsHide: true, timeout: 90000
         });
         t.diagnostic(stdout.trim());
       };

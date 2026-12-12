@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace DshWebDesk
 {
     // Pure native WinForms 32px seamless top window frame (no bottom divider line,
-    // adaptive top-left pixel-art logo only, flush top-right ─ □/❐ × caption buttons).
+    // top-left pixel-art app icon, flush top-right ─ □/❐ × caption buttons).
     // Keeps WebView2 content 100% untouched original dsh web.
     internal sealed class WebDeskTitleBar : Control
     {
@@ -21,10 +21,8 @@ namespace DshWebDesk
         private readonly Action _onToggleMaximize;
         private readonly Action _onClose;
         private readonly bool _lockDpi;
-        private readonly bool _ownsLogos;
         private readonly ToolTip _toolTip;
-        private Image _logoLight;
-        private Image _logoDark;
+        private readonly Bitmap _logo;
         private NeutralPalette _pal;
         private float _dpi;
         private bool _isMaximized;
@@ -40,16 +38,12 @@ namespace DshWebDesk
             Action onClose = null,
             float dpiOverride = 0f,
             bool lockDpi = false,
-            Image logoLight = null,
-            Image logoDark = null,
-            bool ownsLogos = false)
+            Icon icon = null)
         {
             _onMinimize = onMinimize;
             _onToggleMaximize = onToggleMaximize;
             _onClose = onClose;
-            _logoLight = logoLight;
-            _logoDark = logoDark;
-            _ownsLogos = ownsLogos;
+            _logo = icon == null ? null : icon.ToBitmap();
             _pal = new NeutralPalette(dark);
             _lockDpi = lockDpi && dpiOverride > 0f;
             _dpi = dpiOverride > 0f ? dpiOverride : NativeUi.GetDpiScaleForPoint(Cursor.Position);
@@ -285,8 +279,7 @@ namespace DshWebDesk
                 g.FillRectangle(bg, 0, 0, Width, Height);
             }
 
-            Image cornerLogo = _pal.Dark ? (_logoDark ?? _logoLight) : (_logoLight ?? _logoDark);
-            if (cornerLogo != null)
+            if (_logo != null)
             {
                 int lsz = S(20);
                 int lx = S(12);
@@ -300,7 +293,7 @@ namespace DshWebDesk
                     var dest = new Rectangle(lx, ly, lsz, lsz);
                     if (_isWindowActive)
                     {
-                        g.DrawImage(cornerLogo, dest);
+                        g.DrawImage(_logo, dest);
                     }
                     else
                     {
@@ -308,7 +301,7 @@ namespace DshWebDesk
                         using (var attrs = new ImageAttributes())
                         {
                             attrs.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
-                            g.DrawImage(cornerLogo, dest, 0, 0, cornerLogo.Width, cornerLogo.Height, GraphicsUnit.Pixel, attrs);
+                            g.DrawImage(_logo, dest, 0, 0, _logo.Width, _logo.Height, GraphicsUnit.Pixel, attrs);
                         }
                     }
                 }
@@ -404,16 +397,7 @@ namespace DshWebDesk
                 {
                     try { _toolTip.Dispose(); } catch { }
                 }
-                if (_ownsLogos && _logoLight != null)
-                {
-                    try { _logoLight.Dispose(); } catch { }
-                    _logoLight = null;
-                }
-                if (_ownsLogos && _logoDark != null)
-                {
-                    try { _logoDark.Dispose(); } catch { }
-                    _logoDark = null;
-                }
+                if (_logo != null) _logo.Dispose();
             }
             base.Dispose(disposing);
         }

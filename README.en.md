@@ -23,11 +23,11 @@ Finish pending tasks and quit the old tray and web service. Remove the installed
 | DSH Desk 2.0.0 | `dsh plugin --profile web remove dsh-desk` |
 | DSH Lite 1.x | `dsh plugin --profile web remove dsh-lite` |
 
-Starting with 2.1.0, all Start menu, desktop and sign-in shortcuts use **DeepSeek Harness** and its original web app icon from your local DSH installation. The plugin remains **DSH WebDesk**. WebDesk preserves same-name shortcuts belonging to other applications and reports a conflict.
+Start menu, desktop and sign-in shortcuts keep the **DeepSeek Harness** name. The shortcuts, taskbar, window, tray, notifications and WebDesk settings entry share the pixel whale icon. The plugin remains **DSH WebDesk**. WebDesk preserves same-name shortcuts belonging to other applications and reports a conflict.
 
 To update both the Start menu and login shortcuts, run `.\node_modules\.bin\dsh-webdesk.cmd install-shortcuts` from the web profile directory. Append `--desktop` to create or update the desktop shortcut too. Use the settings page if you only want one shortcut.
 
-WebDesk inherits the previous settings and custom icon if their new counterparts are absent. The default web profile can reuse the original browser folder. Save important drafts from custom profiles first, since the old release could share browser storage between profiles.
+WebDesk inherits previous settings if no new settings exist. It leaves custom icon files intact and displays the built-in pixel whale. The default web profile can reuse the original browser folder. Save important drafts from custom profiles first, since the old release could share browser storage between profiles.
 
 ## Using WebDesk
 

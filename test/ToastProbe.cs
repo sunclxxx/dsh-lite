@@ -136,6 +136,11 @@ namespace DshWebDesk
             if (server != "\"" + Application.ExecutablePath + "\" --toast-activated --profile webdesk-test") return 5;
             var toast = ToastNotificationManager.History.GetHistory(app)
                 .Single(item => item.Group == "dsh-webdesk" && item.Content.GetXml().Contains(marker));
+            var icon = Path.Combine(runtime, "app-256.png");
+            var registered = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Classes\AppUserModelId\" + app, "IconUri", null);
+            var logo = toast.Content.GetElementsByTagName("image").Single();
+            if (!object.Equals(registered, icon) || logo.Attributes.GetNamedItem("src").NodeValue.ToString() != new Uri(icon).AbsoluteUri)
+                throw new Exception("Windows notification and app icon disagree");
             string launch = toast.Content.DocumentElement.GetAttribute("launch");
             if (launch != "action=open&sessionId=" + marker) throw new Exception("Wrong notification session");
             var actions = toast.Content.GetElementsByTagName("action");

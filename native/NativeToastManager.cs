@@ -135,8 +135,7 @@ namespace DshWebDesk
             // Match the stable shortcut AUMID so existing Windows preferences continue to apply.
             AppUserModelId = "DeepSeekHarness.Desk" + (instanceKey == "web" ? "" : "." + instanceKey);
             ActivatorClsid = instanceKey == "web" ? new Guid("D6F2D7A3-7203-44C2-A466-4203F6B54113") : new Guid(instanceKey);
-            var harnessIcon = Path.Combine(runtimeDir, "DeepSeek Harness.png");
-            _appPngPath = File.Exists(harnessIcon) ? harnessIcon : Path.Combine(runtimeDir, "app-256.png");
+            _appPngPath = Path.Combine(runtimeDir, "app-256.png");
             _log = log;
             _onOpenWindow = onOpenWindow;
             _onDecision = onDecision;

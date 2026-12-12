@@ -23,11 +23,11 @@ dsh plugin --profile web add github:sunclxxx/dsh-webdesk
 | DSH Desk 2.0.0 | `dsh plugin --profile web remove dsh-desk` |
 | DSH Lite 1.x | `dsh plugin --profile web remove dsh-lite` |
 
-从 2.1.0 起，开始菜单、桌面和登录自启的快捷方式均显示为 **DeepSeek Harness**，使用本机 DSH 官方 Web 应用清单指定的原图标。插件名称仍为 **DSH WebDesk**。如果其他程序已占用同名快捷方式，安装会保留它并提示冲突。
+开始菜单、桌面和登录自启的快捷方式均显示为 **DeepSeek Harness**。快捷方式、任务栏、窗口、托盘、系统通知和 WebDesk 设置入口统一使用像素鲸图标。插件名称仍为 **DSH WebDesk**。如果其他程序已占用同名快捷方式，安装会保留它并提示冲突。
 
 如果已有旧快捷方式，在 web profile 目录运行 `.\node_modules\.bin\dsh-webdesk.cmd install-shortcuts` 可更新开始菜单和登录自启入口。若也要创建或更新桌面入口，追加 `--desktop`。只需某一个入口时，请在设置页单独切换对应选项。
 
-旧设置和自定义图标会在首次构建时沿用，已有新版设置优先。默认 web 配置可沿用原 WebView2 数据目录。旧版的多个 profile 可能共用浏览器数据，升级前请保存自定义 profile 的重要草稿。
+首次构建会沿用旧设置，已有新版设置优先。旧的自定义图标文件会保留，界面统一使用内置图标。默认 web 配置可沿用原 WebView2 数据目录。旧版的多个 profile 可能共用浏览器数据，升级前请保存自定义 profile 的重要草稿。
 
 ## 日常使用
 

@@ -1,7 +1,10 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { readActivity } from "../lib/activity.js";
-import { packHarnessIcon } from "../lib/harness-icon.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ensurePixelIcons, pixelPng, PIXEL_ICO } from "../lib/harness-icon.js";
 
 it("deduplicates observed and live turns, shared jobs, and remote prompts", () => {
   const registries = {
@@ -23,16 +26,30 @@ it("deduplicates observed and live turns, shared jobs, and remote prompts", () =
     { activeTurns: 1, activeJobs: 0, waitingRequests: 1, partial: true });
 });
 
-it("embeds the supplied 192px PNG in a Windows icon without resampling", () => {
-  const png = Buffer.alloc(48);
-  Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
-  png.writeUInt32BE(192, 16);
-  png.writeUInt32BE(192, 20);
-  const icon = packHarnessIcon(png);
-  assert.equal(icon.readUInt16LE(2), 1);
-  assert.equal(icon.readUInt16LE(4), 1);
-  assert.equal(icon.readUInt16LE(6), 0xc0c0);
-  assert.equal(icon.readUInt32LE(14), png.length);
-  assert.deepEqual(icon.subarray(icon.readUInt32LE(18)), png);
-  assert.throws(() => packHarnessIcon(Buffer.alloc(5)), /Unexpected/);
+it("uses the shipped multi-size pixel whale for the app, shortcuts and PNG consumers", () => {
+  const ico = fs.readFileSync(PIXEL_ICO);
+  assert.deepEqual(Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i] || 256),
+    [16, 24, 32, 48, 256]);
+  const png = pixelPng();
+  assert.equal(png.readUInt32BE(16), 256);
+  assert.equal(png.readUInt32BE(20), 256);
+  assert.ok(ico.includes(png));
+  assert.throws(() => pixelPng(ico.subarray(0, -1)), /Missing/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-icons-"));
+  try {
+    const app = ensurePixelIcons(dir);
+    assert.equal(app, path.join(dir, "app.ico"));
+    assert.deepEqual(fs.readFileSync(app), ico);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "app-256.png")), png);
+    assert.equal(fs.existsSync(path.join(dir, "DeepSeek Harness.ico")), false);
+    for (const file of ["DeepSeek Harness.ico", "DeepSeek Harness.png", "custom.ico"])
+      fs.writeFileSync(path.join(dir, file), "old");
+    ensurePixelIcons(dir);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "DeepSeek Harness.ico")), ico);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "DeepSeek Harness.png")), png);
+    assert.equal(fs.readFileSync(path.join(dir, "custom.ico"), "utf8"), "old");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

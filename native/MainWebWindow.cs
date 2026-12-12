@@ -192,10 +192,6 @@ namespace DshWebDesk
             Padding = Padding.Empty;
             BackColor = pal.Canvas;
 
-            var logoDir = !string.IsNullOrEmpty(iconFilePath) ? Path.GetDirectoryName(iconFilePath) : null;
-            var logoLight = !string.IsNullOrEmpty(logoDir) ? TryLoadBitmapUnlocked(Path.Combine(logoDir, "logo-light.png")) : null;
-            var logoDark = !string.IsNullOrEmpty(logoDir) ? TryLoadBitmapUnlocked(Path.Combine(logoDir, "logo-dark.png")) : null;
-
             _titleBar = new WebDeskTitleBar(
                 _currentDark,
                 () => { WindowState = FormWindowState.Minimized; },
@@ -203,9 +199,7 @@ namespace DshWebDesk
                 () => { Close(); },
                 initDpi,
                 lockDpi: false,
-                logoLight: logoLight,
-                logoDark: logoDark,
-                ownsLogos: true);
+                icon: icon);
 
             _splash = new WebDeskSplashPanel(
                 icon,
@@ -570,21 +564,6 @@ namespace DshWebDesk
             Activate();
             NativeUi.SetForegroundWindow(Handle);
             if (_pendingUrl != null && !_webViewReady) EnsureWebViewInitialized();
-        }
-
-        private static Image TryLoadBitmapUnlocked(string path)
-        {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-            try
-            {
-                var bytes = File.ReadAllBytes(path);
-                using (var ms = new MemoryStream(bytes))
-                using (var img = Image.FromStream(ms))
-                {
-                    return new Bitmap(img);
-                }
-            }
-            catch { return null; }
         }
 
         private async void EnsureWebViewInitialized()

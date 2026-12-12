@@ -26,6 +26,8 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   fs.mkdirSync(pkg, { recursive: true });
   for (const item of ["package.json", "lib", "cordis.patch.yml"])
     fs.cpSync(path.join(root, item), path.join(pkg, item), { recursive: true });
+  fs.mkdirSync(path.join(pkg, "native"));
+  fs.copyFileSync(path.join(root, "native", "tray.ico"), path.join(pkg, "native", "tray.ico"));
   fs.writeFileSync(path.join(profile, "package.json"), JSON.stringify({
     name: "webdesk-test", private: true,
     dependencies: { "dsh-webdesk": JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8")).version },
@@ -101,6 +103,10 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     const login = await fetch(address, { redirect: "manual" });
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
+    const icon = await fetch(origin + "/dsh-webdesk/api/icon.png", { headers: { cookie, origin } });
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await icon.arrayBuffer()), fs.readFileSync(path.join(runtime, "app-256.png")));
     const state = async () => {
       const res = await fetch(origin + "/dsh-webdesk/api/state", { headers: { cookie, origin } });
       assert.equal(res.status, 200);
