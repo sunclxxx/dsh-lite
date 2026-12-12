@@ -23,6 +23,12 @@ namespace DshWebDesk
         public bool releaseOnClose = true;
         public bool recoverBackend = true;
         public bool lazyWindowsMcp = true;
+        public string[] trayPlugins = { "dsh-captions", "dsh-select" };
+
+        public static bool SupportsPlugin(string id)
+        {
+            return id == "dsh-captions" || id == "dsh-select";
+        }
         public string dshThemeMode = "system"; // system | dark | light
         public bool notifyEnabled = true;
         public bool notifyOnApproval = true;
@@ -197,6 +203,16 @@ namespace DshWebDesk
                 dict.TryGetValue("autoOpen", out v) && v is bool && !(bool)v)
             {
                 silentStart = "always";
+            }
+            if (dict.TryGetValue("trayPlugins", out v) && v is System.Collections.IList)
+            {
+                var ids = new List<string>();
+                foreach (var item in (System.Collections.IList)v)
+                {
+                    string id = item as string;
+                    if (SupportsPlugin(id) && !ids.Contains(id)) ids.Add(id);
+                }
+                trayPlugins = ids.ToArray();
             }
             if (dict.TryGetValue("recoverBackend", out v) && v is bool) recoverBackend = (bool)v;
             if (dict.TryGetValue("lazyWindowsMcp", out v) && v is bool) lazyWindowsMcp = (bool)v;

@@ -363,14 +363,29 @@ describe("Client UI contract (lib/client.js)", () => {
     const lastSettingsPost = env.fetchCalls.filter((c) => c.url === "/dsh-webdesk/api/settings").at(-1);
     assert.deepEqual(lastSettingsPost.body, { silentStart: "always" });
 
+    // Customizing the tray changes only visibility and order, never plugin state.
+    const [order] = findNodes(treeZh, n => n.props?.["aria-label"] === "排在首位");
+    const [selectFirst] = findNodes(order, n => n.props?.["data-value"] === "dsh-select");
+    await selectFirst.props.onClick();
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select", "dsh-captions"] });
+    const reordered = await env.renderComponent(pageSlot.component, { reset: false });
+    const [captions] = findNodes(reordered, n => n.props?.["aria-label"] === "在托盘显示实时字幕");
+    assert.equal(captions.props["aria-checked"], "true");
+    await captions.props.onClick();
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select"] });
+    assert.equal(env.fetchCalls.at(-1).url, "/dsh-webdesk/api/settings");
+
     // Trigger locale/change -> label updates and in-place mounted component re-renders to English
     eventHandlers.get("locale/change")({ active: "en-US" });
     assert.equal(pageSlot.meta.label(), "DSH WebDesk");
     const treeEn = await env.renderComponent(pageSlot.component, { reset: false });
+    assert.match(collectText(treeEn), /Tray shortcuts/);
+    assert.doesNotMatch(collectText(treeEn), /First shortcut/);
     assert.match(collectText(treeEn), /Memory & Window/);
     assert.match(collectText(treeEn), /Launch at login/);
     assert.match(collectText(treeEn), /Silent start/);
-    const silentRadiosEn = findNodes(treeEn, (n) => n.props?.role === "radio");
+    const [silentGroupEn] = findNodes(treeEn, n => n.props?.["aria-label"] === "Silent start");
+    const silentRadiosEn = findNodes(silentGroupEn, n => n.props?.role === "radio");
     assert.deepEqual(
       silentRadiosEn.map((n) => [n.props["data-value"], collectText(n), n.props["aria-checked"]]),
       [

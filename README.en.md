@@ -41,9 +41,9 @@ WebDesk inherits previous settings if no new settings exist. It leaves custom ic
 | Close the window with **Release the WebView on close** enabled | Release browser processes and retain dsh |
 | Turn that option off | Hide the window and try to suspend the page for a quicker return |
 | Select **休眠界面** | Release the window immediately |
-| Select **重新加载界面** | Rebuild the window without restarting tasks |
+| Select **重载界面** | Rebuild the window without restarting tasks |
 | Allow or reject a supported request in a notification | Wait for a matching acknowledgment. Check the conversation if the result is uncertain |
-| Select **退出** or **断开并退出托盘** | Stop only a backend started by WebDesk. A terminal-owned service stays online |
+| Select **退出** or **断开并退出** | Stop only a backend started by WebDesk. A terminal-owned service stays online |
 
 ### Live tray readings
 
@@ -54,6 +54,12 @@ Task events update the counts immediately, with a three-second reconciliation in
 Silent start can apply only at login, always, or never. In always-silent mode, double-click the tray icon after startup to show the window. The native menu is in Chinese. The settings page and some notifications follow the DSH language preference. External pages open in the default browser.
 
 WebDesk connects to a local loopback service running the plugin via a Windows named pipe. Start menu launches look for the configured port, profile and `DSH_HOME`. Use **Open in DSH WebDesk** from the relevant web session when the port differs. A tray already running for this profile will be activated. Check the port if WebDesk cannot confirm that the current session was attached. An independent launch can use another port when an unrelated program occupies the configured port.
+
+### Tray shortcuts
+
+Right-click the tray icon and click the name or switch for **实时字幕** (`dsh-captions`) or **划词助手** (`dsh-select`). The menu stays open and switching does not load the main window. Use the gear on the right to open that plugin’s settings in DSH.
+
+Under **Settings → DSH WebDesk → Tray shortcuts**, choose which of these two entries appear and which comes first. Hiding a shortcut leaves the plugin running if enabled. WebDesk reads their status when you open the menu and does not poll while it is closed. If a row shows **未加载**, check that the plugin is installed and loaded in the current DSH profile.
 
 ### Return to a session
 

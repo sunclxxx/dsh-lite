@@ -37,7 +37,18 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   const select = "wctx.uiWorkspace.openSession(data.id);";
   const code = fs.readFileSync(client, "utf8");
   assert.ok(code.includes(select));
-  fs.writeFileSync(client, code.replace(select, select + " window.webdeskTestSelected = data.id;"));
+  // Inert client sections exercise real DSH settings navigation without starting
+  // the user's caption overlay or global selection helper.
+  const settings = `
+      for (const id of ["dsh-captions", "dsh-select"]) {
+        ctx.slots.inject("settings.section", () => ctx.slots.register(
+          { name: "settings.section", id, order: 91, label: () => id },
+          () => h("div", { id: "test-" + id }, id)
+        ));
+      }
+  `;
+  fs.writeFileSync(client, code.replace(select, select + " window.webdeskTestSelected = data.id;")
+    .replace("function apply(ctx) {", "function apply(ctx) {" + settings));
   const marker = path.join(home, "services.txt");
   // Register two inert promises in the real job registry of the isolated managed
   // instance. Short jobs exercise event delivery between reconciliation ticks.
@@ -46,7 +57,33 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   const hook = 'ctx.inject(["jobs"], jctx => {';
   assert.ok(plugin.includes(hook));
   const readySessions = path.join(home, "test-sessions.txt");
-  const withSessions = plugin.replace('  const activeTurns = new Set();', `
+  // Exercise real DSH authentication and the native menu against controllable
+  // plugin endpoints without registering global hotkeys or opening audio devices.
+  const controls = 'const controlPlugin = createTrayControls(wctx);';
+  assert.ok(plugin.includes(controls));
+  const withControls = plugin.replace(controls, controls + `
+    for (const id of ["dsh-captions", "dsh-select"]) {
+      const prefix = "/" + id + "/api";
+      const captions = id === "dsh-captions";
+      let enabled = !captions;
+      wctx.effect(() => wctx.webServer.register({
+        kind: "prefix", path: prefix,
+        async handler(req, res) {
+          if (!fence(req) || !isValidSameOrigin(req)) return writeJson(res, 403, { ok: false });
+          if (req.method === "POST" && req.url === prefix + (captions ? "/toggle" : "/settings")) {
+            const body = await readJsonBody(req);
+            if (typeof body.enabled !== "boolean" || enabled === body.enabled || Object.keys(body).length !== 1)
+              return writeJson(res, 400, { ok: false });
+            enabled = body.enabled;
+          } else if (req.method !== "GET" || req.url !== prefix + "/state") {
+            return writeJson(res, 404, { ok: false });
+          }
+          writeJson(res, 200, captions ? { ok: true, status: { running: enabled } } : { ok: true, settings: { enabled } });
+        }
+      }));
+    }
+  `);
+  const withSessions = withControls.replace('  const activeTurns = new Set();', `
     if (!launchedByWebDesk) ctx.inject(["sessionController"], sc => {
       Promise.resolve(sc.get("loader")?.await?.()).then(async () => {
         for (const id of ["webdesk-fixture-1","webdesk-fixture-2"]) {
@@ -146,6 +183,10 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     const jobCounts = () => [...log().slice(previous).matchAll(/\[PROBE\] jobs=(\d+)/g)].map(m => m[1]).join("");
     await until(() => jobCounts().includes("01210"), "Unexpected DSH job counts " + jobCounts());
     t.diagnostic("Verified the managed PID, private bytes, zero WebViews and DSH job counts 0-1-2-1-0");
+    const trayResult = () => log().slice(previous).match(/\[PROBE\] tray plugins (.+)/)?.[1];
+    await until(trayResult, "Missing tray plugin result");
+    assert.equal(trayResult(), "OK");
+    t.diagnostic("Both tray plugin switches worked through DSH without opening a WebView");
     const owned = pids()[1];
     assert.ok(alive(owned));
     signal("--no-open");

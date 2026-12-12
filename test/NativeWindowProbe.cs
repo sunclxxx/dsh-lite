@@ -80,6 +80,67 @@ namespace DshWebDesk
             }
         }
 
+        private static void CheckTrayControls()
+        {
+            var config = new TraySettings();
+            config.ApplyDictionary(new Dictionary<string, object> {
+                { "trayPlugins", new object[] { "dsh-select", "dsh-select", "other", "dsh-captions" } }
+            });
+            Check(config.trayPlugins.SequenceEqual(new[] { "dsh-select", "dsh-captions" }), "Incorrect pin order");
+            foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+            {
+                var items = WebDeskTrayPopup.CreateMenu(false, true, true, null, null, null, null, null, null);
+                using (var popup = new WebDeskTrayPopup(items, false, scale))
+                {
+                    var rows = config.trayPlugins.Select(id => new TrayPluginRow(id) { Enabled = true }).ToArray();
+                    int emptyHeight = popup.Height;
+                    string changed = "", opened = "";
+                    popup.SetPlugins(rows, row => changed = row.Id, id => opened = id);
+                    int idleHeight = popup.Height;
+                    popup.SetTasks(new List<TrayTaskRow> { new TrayTaskRow { SessionId = "test" } }, row => { });
+                    Check(popup.Height > idleHeight && idleHeight > emptyHeight, "Missing task or plugin rows");
+                    foreach (var item in items)
+                    {
+                        Check(popup.ClientRectangle.Contains(item.Bounds), "Clipped menu item");
+                        Check(!items.Any(i => i != item && i.Bounds.IntersectsWith(item.Bounds)), "Overlapping hit targets");
+                    }
+                    popup.SetTasks(new List<TrayTaskRow>(), row => { });
+                    Check(popup.Height == idleHeight, "Task area left a gap");
+                    var mouse = typeof(WebDeskTrayPopup).GetMethod("OnMouseClick",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    var gear = items.First(i => i.Gear);
+                    Action<int> click = x => mouse.Invoke(popup, new object[] {
+                        new MouseEventArgs(MouseButtons.Left, 1, x, gear.Bounds.Top + gear.Bounds.Height / 2, 0) });
+                    rows[0].Missing = true;
+                    rows[0].Enabled = null;
+                    click(gear.Bounds.Left);
+                    click(gear.Bounds.Left - 1);
+                    Check(changed == "" && opened == "", "Missing plugin was actionable");
+                    rows[0].Missing = false;
+                    rows[0].Enabled = false;
+                    click(gear.Bounds.Left - 1);
+                    Check(changed == "dsh-select" && opened == "" && !popup.IsDisposed, "Switch hit the gear");
+                    var keyDown = typeof(WebDeskTrayPopup).GetMethod("OnKeyDown",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    Action<Keys> key = code => keyDown.Invoke(popup, new object[] { new KeyEventArgs(code) });
+                    key(Keys.Down);
+                    key(Keys.Down);
+                    key(Keys.Space);
+                    Check(changed == "dsh-captions" && opened == "", "Down did not reach the next plugin");
+                    changed = "";
+                    if (scale == 1f)
+                    {
+                        key(Keys.Up);
+                        key(Keys.Right);
+                        key(Keys.Enter);
+                    }
+                    else click(gear.Bounds.Left);
+                    Check(opened == "dsh-select" && changed == "", "Gear toggled the switch");
+                }
+            }
+            Console.WriteLine("Verified tray plugin controls at 100%, 125%, 150% and 200%");
+        }
+
         private static void CheckOverlay(string home)
         {
             var runtime = Directory.CreateDirectory(Path.Combine(home, "dsh-webdesk")).FullName;
@@ -188,6 +249,21 @@ namespace DshWebDesk
                                 "Array.from(document.querySelectorAll('link[rel~=icon]')).some(i=>i.type==='image/png' && i.href.endsWith('/dsh-webdesk/api/icon.png'))")
                                 == "true", "Missing browser pixel icon");
                         Console.WriteLine("Selected session via " + (fixture ? "WebView2 fixture" : "DSH uiWorkspace"));
+                        if (!fixture && cycle == 1)
+                        {
+                            foreach (string id in new[] { "dsh-captions", "dsh-select" })
+                            {
+                                window.OpenPluginSettings(id);
+                                bool opened = false;
+                                for (int i = 0; i < 80 && !opened; i++)
+                                {
+                                    opened = await core.ExecuteScriptAsync("!!document.getElementById('test-" + id + "')") == "true";
+                                    if (!opened) await Task.Delay(125);
+                                }
+                                Check(opened, "Missing DSH settings section " + id);
+                                Console.WriteLine("Opened DSH settings " + id);
+                            }
+                        }
                     }
                     if (cycle == 0)
                     {
@@ -240,6 +316,7 @@ namespace DshWebDesk
                     try
                     {
                         var service = new Uri(Environment.GetEnvironmentVariable("DSH_WEBDESK_PROBE_URL"));
+                        CheckTrayControls();
                         await Exercise(args[0], service, args.Length == 1);
                         result = 0;
                     }

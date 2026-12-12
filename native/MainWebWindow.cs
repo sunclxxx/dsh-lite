@@ -77,15 +77,25 @@ namespace DshWebDesk
         public string CurrentPageUrl { get; private set; }
         public event Action BrowserFailed;
         public event Action SessionOpenFailed;
-        private string _requestedSession;
+        public event Action SettingsOpenFailed;
+        private string _requestedPage;
+        private bool _openSettings;
         private int _selectionSerial;
         private bool _workspaceReady;
         private readonly System.Windows.Forms.Timer _selectionTimeout = new System.Windows.Forms.Timer { Interval = 20000 };
 
-        public void SelectSession(string id)
+        public void SelectSession(string id) { SelectPage(id, false); }
+
+        public void OpenPluginSettings(string id)
+        {
+            if (TraySettings.SupportsPlugin(id)) SelectPage(id, true);
+        }
+
+        private void SelectPage(string id, bool settings)
         {
             if (string.IsNullOrEmpty(id) || id.Length > 256 || IsDisposed) return;
-            _requestedSession = id;
+            _openSettings = settings;
+            _requestedPage = id;
             _selectionSerial++;
             _selectionTimeout.Stop();
             _selectionTimeout.Tick -= SelectionTimedOut;
@@ -97,16 +107,17 @@ namespace DshWebDesk
         private void SelectionTimedOut(object sender, EventArgs e)
         {
             _selectionTimeout.Stop();
-            _requestedSession = null;
-            if (SessionOpenFailed != null) SessionOpenFailed();
+            _requestedPage = null;
+            var failed = _openSettings ? SettingsOpenFailed : SessionOpenFailed;
+            if (failed != null) failed();
         }
 
         private void SendSelection()
         {
-            if (!_workspaceReady || _requestedSession == null || !_webViewReady || IsDisposed) return;
+            if (!_workspaceReady || _requestedPage == null || !_webViewReady || IsDisposed) return;
             var core = _webView.CoreWebView2;
             if (!TraySettings.IsSameWebOrigin(_serviceOrigin, core.Source)) return;
-            var message = new { type = "webdesk.openSession", id = _requestedSession, serial = _selectionSerial };
+            var message = new { type = _openSettings ? "webdesk.openSettings" : "webdesk.openSession", id = _requestedPage, serial = _selectionSerial };
             core.PostWebMessageAsJson(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(message));
         }
 
@@ -117,12 +128,12 @@ namespace DshWebDesk
             string message;
             try { message = e.TryGetWebMessageAsString(); } catch { return; }
             if (message == "webdesk.ready") { _workspaceReady = true; SendSelection(); }
-            else if (_requestedSession != null && message == "webdesk.opened:" + _selectionSerial)
+            else if (_requestedPage != null && message == "webdesk.opened:" + _selectionSerial)
             {
                 _selectionTimeout.Stop();
-                _requestedSession = null;
+                _requestedPage = null;
             }
-            else if (_requestedSession != null && message == "webdesk.failed:" + _selectionSerial)
+            else if (_requestedPage != null && message == "webdesk.failed:" + _selectionSerial)
                 SelectionTimedOut(sender, e);
         }
         private bool _wasMaximized;

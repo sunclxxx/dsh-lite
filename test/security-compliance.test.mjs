@@ -130,6 +130,20 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
     fs.mkdirSync(tmpHome, { recursive: true });
   });
 
+  it("only accepts pinned plugin IDs and boolean changes from the native tray", async () => {
+    const api = createApiHarness();
+    const send = (body, headers) => api.invokeRaw("POST", "/tray-plugin", JSON.stringify(body), headers);
+    const headers = { "x-dsh-webdesk-secret": "sec-test-secret-token" };
+    const id = "dsh-select";
+    assert.equal((await send({ id })).status, 403);
+    assert.equal((await send({ id }, { "x-dsh-webdesk-secret": "wrong" })).status, 403);
+    for (const body of [{}, { id: "other" }, { id, enabled: 1 }, { id, enabled: null }, { id, url: "/" }])
+      assert.equal((await send(body, headers)).status, 400);
+    const config = await api.invokeRaw("POST", "/settings", JSON.stringify({ trayPlugins: ["dsh-captions"] }));
+    assert.equal(config.status, 200);
+    assert.equal((await send({ id, enabled: false }, headers)).status, 400);
+  });
+
   it("rejects wrong or empty x-dsh-webdesk-secret on /decision without falling through to fence", async () => {
     // Notice allowAuth=true: wrong or empty secret MUST still return 403!
     const harness = createApiHarness({ allowAuth: true });

@@ -184,76 +184,12 @@ namespace DshWebDesk
             }
 
             bool hasWin = _mainWindow != null && !_mainWindow.IsDisposed;
-            var items = new List<TrayPopupItem>
-            {
-                new TrayPopupItem
-                {
-                    Kind = "header",
-                    Label = _statusShort,
-                    Secondary = hasWin ? (_mainWindow.Visible ? "窗口已打开" : "窗口已隐藏") : "前端已休眠",
-                    DotColor = _statusDotColor
-                },
-                new TrayPopupItem { Kind = "metrics" },
-                new TrayPopupItem { Kind = "separator" },
-                new TrayPopupItem
-                {
-                    Kind = "action",
-                    IconKind = "window",
-                    Label = "打开窗口",
-                    Secondary = "双击托盘",
-                    Enabled = true,
-                    OnClick = ShowOrRestoreMainWindow
-                },
-                new TrayPopupItem
-                {
-                    Kind = "action",
-                    IconKind = "hibernate",
-                    Label = hasWin ? "休眠界面" : "界面已休眠",
-                    Secondary = hasWin ? "释放内存" : "",
-                    Enabled = hasWin,
-                    OnClick = ReleaseMainWindow
-                },
-                new TrayPopupItem
-                {
-                    Kind = "action",
-                    IconKind = "log",
-                    Label = "运行日志",
-                    ShowChevron = true,
-                    Enabled = true,
-                    OnClick = OpenNativeTerminalLog
-                },
-                new TrayPopupItem { Kind = "separator" },
-                new TrayPopupItem
-                {
-                    Kind = "action",
-                    IconKind = "window",
-                    Label = "重新加载界面",
-                    Secondary = "保留任务",
-                    Enabled = _isReady,
-                    OnClick = ReloadWindow
-                },
-                new TrayPopupItem
-                {
-                    Kind = "action",
-                    IconKind = "restart",
-                    Label = _bridge != null ? "服务由终端管理" : "重启服务",
-                    Enabled = _bridge == null,
-                    OnClick = RestartDsh
-                },
-                new TrayPopupItem { Kind = "separator" },
-                new TrayPopupItem
-                {
-                    Kind = "action",
-                    IconKind = "exit",
-                    Label = _bridge == null ? "退出" : "断开并退出托盘",
-                    IsDanger = true,
-                    Enabled = true,
-                    OnClick = () => { if (ConfirmInterrupt("退出")) ExitApplication(); }
-                }
-            };
-
+            var items = WebDeskTrayPopup.CreateMenu(hasWin, _isReady, _bridge != null,
+                ShowOrRestoreMainWindow, ReleaseMainWindow, ReloadWindow, RestartDsh, OpenNativeTerminalLog,
+                () => { if (ConfirmInterrupt("退出")) ExitApplication(); });
             _activePopup = new WebDeskTrayPopup(items, _settings.ResolveDarkMode());
             _activePopup.SetTasks(_tasks, OpenTask);
+            LoadTrayPlugins();
             RefreshMetrics();
             SampleMemory();
             _metricsTimer.Interval = 2000;
@@ -374,6 +310,7 @@ namespace DshWebDesk
                             if (dict.Count == 0) return;
                             dict.Remove("profile"); // The running instance owns its profile and notification identity.
                             _settings.ApplyDictionary(dict);
+                            if (dict.ContainsKey("trayPlugins") && _activePopup != null) LoadTrayPlugins();
                             bool dark = _settings.ResolveDarkMode();
                             if (_mainWindow != null && !_mainWindow.IsDisposed) _mainWindow.ApplyTheme(dark);
                         });
@@ -631,6 +568,7 @@ namespace DshWebDesk
             _serviceUri = url;
             _activePort = url.Port;
             _isReady = true;
+            if (_activePopup != null) LoadTrayPlugins();
             if (_recovering) WriteLog("[INFO] 已恢复受管服务，请核对中断的任务。");
             _recovering = false;
             _startupError = null;
@@ -931,6 +869,7 @@ namespace DshWebDesk
                     ownsPixelPng: true, initialSubtitle: _isReady ? "正在加载界面..." : "正在启动本地服务...");
                 _mainWindow = window;
                 window.BrowserFailed += () => RecoverWindow(window);
+                window.SettingsOpenFailed += () => ShowLocalToast("warning", "无法打开插件设置", "请确认插件已经安装并启用。");
                 window.SessionOpenFailed += () => ShowLocalToast("warning", "未能定位会话", "请在主窗口中查看任务。");
                 _windowNeedsNavigation = true;
                 if (_startupError != null) window.SetStartupError(_startupError);
@@ -1115,6 +1054,9 @@ namespace DshWebDesk
             CancelStartupTimer();
             _isReady = false;
             if (_bridge != null) { _bridge.Dispose(); _bridge = null; }
+            _pluginRows.Clear();
+            if (_activePopup != null && !_activePopup.IsDisposed)
+                _activePopup.SetPlugins(new TrayPluginRow[0], ToggleTrayPlugin, OpenTraySettings);
             _tasks.Clear();
             if (_activePopup != null && !_activePopup.IsDisposed) _activePopup.SetTasks(_tasks, OpenTask);
             _activeTurns = 0;

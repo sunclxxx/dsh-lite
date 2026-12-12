@@ -162,6 +162,8 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
       });
 
       for (const fileName of [
+        "preview_idle_dark.png",
+        "preview_idle_light.png",
         "preview_menu_dark.png",
         "preview_menu_light.png",
         "preview_splash_dark.png",
@@ -229,9 +231,13 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
                 if (_isReady && _bridge == null && _hasActivity && !_partialActivity &&
                     _activeTurns == 0 && _activeJobs == 0 && WaitingCount == 0 &&
                     !result.Incomplete && result.Shell > 0 && result.Service > 0 && result.Browser == 0 &&
-                    Array.IndexOf(job, service) >= 0) WriteLog("[PROBE] scoped metrics ready");`));
+                    Array.IndexOf(job, service) >= 0) {
+                    WriteLog("[PROBE] scoped metrics ready");
+                    ProbeTrayPlugins();
+                }`));
           const substitutions = new Map([[toastPath, stub], [metricsPath, metricsStub]]);
-          execFileSync(cscPath, cscArgs.map(a => substitutions.get(a) ?? a), { windowsHide: true });
+          execFileSync(cscPath, [...cscArgs.map(a => substitutions.get(a) ?? a),
+            path.join(__dirname, "TrayPluginProbe.cs")], { windowsHide: true });
           await testServices(t, { root: REPO_ROOT, home: tmpDshHome, exe: tmpExe,
             cli: process.env.DSH_WEBDESK_TEST_CLI,
             measure: address => runProbe(address, "real-user-data", ["measure"]) });

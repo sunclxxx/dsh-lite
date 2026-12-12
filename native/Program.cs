@@ -24,23 +24,20 @@ namespace DshWebDesk
             foreach (bool dark in new[] { false, true })
             {
                 string suffix = dark ? "dark" : "light";
-                var items = new List<TrayPopupItem>
-                {
-                    new TrayPopupItem { Kind = "header", Label = "运行中 · 3080", Secondary = "前端已休眠", DotColor = Color.FromArgb(34, 197, 94) },
-                    new TrayPopupItem { Kind = "metrics" },
-                    new TrayPopupItem { Kind = "separator" },
-                    new TrayPopupItem { Kind = "action", IconKind = "window", Label = "打开窗口", Secondary = "双击托盘", Enabled = true },
-                    new TrayPopupItem { Kind = "action", IconKind = "hibernate", Label = "休眠界面", Secondary = "释放内存", Enabled = true },
-                    new TrayPopupItem { Kind = "action", IconKind = "log", Label = "运行日志", ShowChevron = true, Enabled = true },
-                    new TrayPopupItem { Kind = "separator" },
-                    new TrayPopupItem { Kind = "action", IconKind = "window", Label = "重新加载界面", Secondary = "保留任务", Enabled = true },
-                    new TrayPopupItem { Kind = "action", IconKind = "restart", Label = "重启服务", Enabled = true },
-                    new TrayPopupItem { Kind = "separator" },
-                    new TrayPopupItem { Kind = "action", IconKind = "exit", Label = "退出", IsDanger = true, Enabled = true }
-                };
-
+                var items = WebDeskTrayPopup.CreateMenu(true, true, false, null, null, null, null, null, null);
                 using (var popup = new WebDeskTrayPopup(items, dark, 1.0f))
                 {
+                    popup.SetPlugins(new[] {
+                        new TrayPluginRow("dsh-captions") { Enabled = false },
+                        new TrayPluginRow("dsh-select") { Enabled = true }
+                    }, row => {}, id => {});
+                    popup.UpdateMetrics("运行中 · 3080", "窗口已隐藏", Color.FromArgb(34, 197, 94), "0", 0,
+                        new MemorySample { Shell = 25L << 20, Service = 345L << 20, Helpers = 64L << 20 }, false, 0, 0);
+                    using (var idle = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
+                    {
+                        popup.RenderToBitmap(idle, -1);
+                        idle.Save(Path.Combine(outDir, "preview_idle_" + suffix + ".png"), ImageFormat.Png);
+                    }
                     popup.SetTasks(new List<TrayTaskRow> {
                         new TrayTaskRow { Title = "整理项目文档 · Edit", Category = "待审批", Waiting = true, SessionId = "1" },
                         new TrayTaskRow { Title = "数据分析方案", Category = "待回复", Waiting = true, SessionId = "2" },
@@ -48,7 +45,7 @@ namespace DshWebDesk
                     }, row => {});
                     using (var bmp = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
                     {
-                        popup.UpdateMetrics("运行中 · 3080", "前端已休眠", Color.FromArgb(34, 197, 94), "3", 2,
+                        popup.UpdateMetrics("运行中 · 3080", "窗口已隐藏", Color.FromArgb(34, 197, 94), "3", 2,
                             new MemorySample { Shell = 25L << 20, Service = 345L << 20, Helpers = 143L << 20 }, false, 2, 1);
                         popup.RenderToBitmap(bmp, 3);
                         bmp.Save(Path.Combine(outDir, "preview_menu_" + suffix + ".png"), ImageFormat.Png);
