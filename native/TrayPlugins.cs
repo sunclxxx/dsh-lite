@@ -15,10 +15,12 @@ namespace DshWebDesk
         public bool? Enabled;
         public bool Busy, Missing;
         public string Status;
-        public TrayPluginRow(string id)
+        public bool HasSwitch { get { return TraySettings.SupportsPlugin(Id); } }
+
+        public TrayPluginRow(string id, string label = null)
         {
             Id = id;
-            Name = id == "dsh-captions" ? "实时字幕" : "划词助手";
+            Name = id == "dsh-captions" ? "实时字幕" : id == "dsh-select" ? "划词助手" : label ?? id;
         }
     }
 
@@ -33,6 +35,12 @@ namespace DshWebDesk
             var rows = new List<TrayPluginRow>();
             if (_isReady) foreach (var id in _settings.trayPlugins)
             {
+                string label;
+                if (_settings.TrayPageLabels.TryGetValue(id, out label))
+                {
+                    rows.Add(new TrayPluginRow(id, label));
+                    continue;
+                }
                 TrayPluginRow row;
                 if (!_pluginRows.TryGetValue(id, out row)) _pluginRows[id] = row = new TrayPluginRow(id);
                 rows.Add(row);
@@ -40,20 +48,49 @@ namespace DshWebDesk
             _activePopup.SetPlugins(rows, ToggleTrayPlugin, OpenTraySettings, () =>
             {
                 foreach (var row in rows)
-                    if (!row.Busy) QueryPlugin(row, null);
+                    if (row.HasSwitch && !row.Busy) QueryPlugin(row, null);
             });
+        }
+
+        private MainWebWindow _pluginWindow;
+
+        private void ClosePluginWindow()
+        {
+            if (_pluginWindow != null && !_pluginWindow.IsDisposed) _pluginWindow.ForceClose();
+            _pluginWindow = null;
         }
 
         private void OpenTraySettings(string id)
         {
             if (!_isReady || Array.IndexOf(_settings.trayPlugins, id) < 0) return;
-            ShowOrRestoreMainWindow();
-            if (_mainWindow != null) _mainWindow.OpenPluginSettings(id);
+            if (_pluginWindow != null && !_pluginWindow.IsDisposed && _pluginWindow.PluginPageId == id)
+            {
+                _pluginWindow.RestoreAndFocus();
+                return;
+            }
+            ClosePluginWindow();
+            var window = new MainWebWindow(_appIcon, _appIconPath, TryLoadImageUnlocked(_appPngPath),
+                _webViewDataDir, () => true, () => _settings.ResolveDarkMode(), WriteLog,
+                ownsPixelPng: true, initialSubtitle: "正在加载插件设置...", pluginPageId: id);
+            _pluginWindow = window;
+            window.FormClosed += (s, e) =>
+            {
+                if (ReferenceEquals(_pluginWindow, window)) _pluginWindow = null;
+                if (!_isExiting) SampleMemory();
+            };
+            window.BrowserFailed += () =>
+            {
+                if (window.IsDisposed || _isExiting) return;
+                window.ForceClose();
+                ShowLocalToast("warning", "插件设置加载失败", "请从托盘重新打开。");
+            };
+            window.NavigateTo(_serviceUri, _serviceUri.AbsoluteUri);
+            window.RestoreAndFocus();
         }
 
         private void ToggleTrayPlugin(TrayPluginRow row)
         {
-            if (!_isReady || row.Busy || !row.Enabled.HasValue || Array.IndexOf(_settings.trayPlugins, row.Id) < 0) return;
+            if (!row.HasSwitch || !_isReady || row.Busy || !row.Enabled.HasValue || Array.IndexOf(_settings.trayPlugins, row.Id) < 0) return;
             QueryPlugin(row, !row.Enabled.Value);
         }
 

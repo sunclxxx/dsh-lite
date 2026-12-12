@@ -14,6 +14,18 @@ test("tray plugin preferences preserve order and allow hiding both shortcuts", (
   assert.deepEqual(sanitizeSettings({ trayPlugins: [] }, config).trayPlugins, []);
 });
 
+test("page pins preserve slot identity without granting a switch or accepting a URL", async () => {
+  const pin = { page: "section:third-party", label: "My plugin" };
+  const tab = { page: "tab:other", label: "Extra tab" };
+  const config = sanitizeSettings({ trayPlugins: [
+    { ...pin, url: "https://example.org" }, select, pin, { ...tab, label: " Extra\ntab " },
+    { page: "section:dsh-captions" }, { page: "tab:" }, { page: "section:with space" },
+    { page: "https://example.org" }, { page: "tab:" + "a".repeat(129) }
+  ] });
+  assert.deepEqual(config.trayPlugins, [pin, select, tab]);
+  assert.deepEqual(await createTrayControls({})(tab.page, true), { ok: false, reason: "unsupported" });
+});
+
 test("tray plugin controls return only confirmed state and reject duplicate writes", async t => {
   let logins = 0, status = 200;
   const calls = [];

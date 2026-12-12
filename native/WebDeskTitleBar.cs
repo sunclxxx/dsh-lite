@@ -17,6 +17,8 @@ namespace DshWebDesk
         public const int BaseHeight = 32;
         private const int ButtonWidth = 44;
 
+        internal bool IsPluginPage { get; set; }
+
         private readonly Action _onMinimize;
         private readonly Action _onToggleMaximize;
         private readonly Action _onClose;
@@ -161,6 +163,7 @@ namespace DshWebDesk
                 string text;
                 if (btn == 1) text = zh ? "最小化" : "Minimize";
                 else if (btn == 2) text = _isMaximized ? (zh ? "向下还原" : "Restore") : (zh ? "最大化" : "Maximize");
+                else if (IsPluginPage) text = zh ? "关闭设置" : "Close settings";
                 else text = zh ? "关闭（后台运行）" : "Close to tray";
                 _toolTip.SetToolTip(this, text);
             }
@@ -308,6 +311,13 @@ namespace DshWebDesk
                 catch { }
                 g.InterpolationMode = prevInterp;
                 g.PixelOffsetMode = prevOffset;
+            }
+
+            if (IsPluginPage && MinRect.Left > S(48))
+            {
+                using (var font = new Font(NativeUi.UiFontName, 12f * _dpi, FontStyle.Regular, GraphicsUnit.Pixel))
+                    NativeUi.DrawTextClean(g, Text, font, new RectangleF(S(40), 0, MinRect.Left - S(48), Height),
+                        _isWindowActive ? _pal.TextPrimary : _pal.TextMuted, StringAlignment.Near, StringAlignment.Center, true);
             }
 
             DrawCaptionButton(g, MinRect, 1);

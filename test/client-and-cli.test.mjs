@@ -271,6 +271,13 @@ describe("Client UI contract (lib/client.js)", () => {
         return fn();
       },
       slots: {
+        entriesOfSlot(name) {
+          const page = (id, label, children) => ({ options: { id, label }, component: () => null, children });
+          return name === "settings.section" ? [
+            page("dsh-select", "Select"), page("better-sidebar", () => "Better Sidebar"),
+            page("dsh-webdesk", "WebDesk"), page("composite", "Composite", { child: {} })
+          ] : [page("third-party", "Third-party tab"), page("all", "All plugins")];
+        },
         inject(_slotName, fn) {
           fn();
         },
@@ -374,6 +381,24 @@ describe("Client UI contract (lib/client.js)", () => {
     await captions.props.onClick();
     assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select"] });
     assert.equal(env.fetchCalls.at(-1).url, "/dsh-webdesk/api/settings");
+
+    const choose = async () => {
+      const tree = await env.renderComponent(pageSlot.component, { reset: false });
+      return findNodes(tree, n => n.props?.["aria-label"] === "添加插件设置页")[0];
+    };
+    const picker = await choose();
+    assert.deepEqual(findNodes(picker, n => n.type === "option").map(o => o.props.value),
+      ["", "section:better-sidebar", "tab:third-party"]);
+    await picker.props.onChange({ target: { value: "section:better-sidebar" } });
+    const pin = { page: "section:better-sidebar", label: "Better Sidebar" };
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select", pin] });
+    const extra = await env.renderComponent(pageSlot.component, { reset: false });
+    const [first] = findNodes(extra, n => n.props?.["aria-label"] === "排在首位");
+    await first.props.onChange({ target: { value: pin.page } });
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: [pin, "dsh-select"] });
+    const moved = await env.renderComponent(pageSlot.component, { reset: false });
+    await findNodes(moved, n => n.type === "button" && collectText(n) === "取消固定")[0].props.onClick();
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["dsh-select"] });
 
     // Trigger locale/change -> label updates and in-place mounted component re-renders to English
     eventHandlers.get("locale/change")({ active: "en-US" });

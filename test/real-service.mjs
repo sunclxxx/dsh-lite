@@ -37,13 +37,20 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
   const select = "wctx.uiWorkspace.openSession(data.id);";
   const code = fs.readFileSync(client, "utf8");
   assert.ok(code.includes(select));
-  // Inert client sections exercise real DSH settings navigation without starting
-  // the user's caption overlay or global selection helper.
+  // Test both slot types, arbitrary IDs and injected props on real DSH without
+  // activating audio, hotkeys or any third-party backend.
   const settings = `
-      for (const id of ["dsh-captions", "dsh-select"]) {
-        ctx.slots.inject("settings.section", () => ctx.slots.register(
-          { name: "settings.section", id, order: 91, label: () => id },
-          () => h("div", { id: "test-" + id }, id)
+      for (const [name, id, key] of [
+        ["settings.section", "dsh-captions", "dsh-captions"],
+        ["settings.section", "dsh-select", "dsh-select"],
+        ["settings.section", "fixture-third", "section:fixture-third"],
+        ["settings.plugins.tab", "fixture-tab", "tab:fixture-tab"]
+      ]) {
+        ctx.slots.inject(name, () => ctx.slots.register(
+          { name, id, order: 91, label: () => id, inject: () => ({ pageKey: key }) },
+          ({ pageKey, close }) => h("button", {
+            id: "test-" + pageKey, onClick: () => { localStorage.setItem("test-page", pageKey); close(); }
+          }, id)
         ));
       }
   `;

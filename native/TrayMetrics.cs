@@ -94,7 +94,13 @@ namespace DshWebDesk
                 int[] job = null, browser = null;
                 try { job = _job == null ? new int[0] : _job.GetProcessIds(); }
                 catch (Exception) { /* Mark the total as partial if the job is unavailable. */ }
-                try { browser = _mainWindow == null || _mainWindow.IsDisposed ? new int[0] : _mainWindow.BrowserPids(); }
+                try
+                {
+                    var processes = new List<int>();
+                    if (_mainWindow != null && !_mainWindow.IsDisposed) processes.AddRange(_mainWindow.BrowserPids());
+                    if (_pluginWindow != null && !_pluginWindow.IsDisposed) processes.AddRange(_pluginWindow.BrowserPids());
+                    browser = processes.ToArray(); // MemorySample de-duplicates shared WebView2 processes.
+                }
                 catch (Exception) { /* The browser can be restarting. */ }
                 var result = await Task.Run(() => MemorySample.Read(host, service, job, browser));
                 if (_isExiting || generation != _dshGeneration) return;
@@ -168,7 +174,8 @@ namespace DshWebDesk
             if (tip.Length > 63) tip = tip.Substring(0, 63);
             if (_trayIcon.Text != tip) _trayIcon.Text = tip;
             if (_activePopup == null || _activePopup.IsDisposed) return;
-            var state = _mainWindow == null || _mainWindow.IsDisposed ? "前端已休眠"
+            var state = _mainWindow == null || _mainWindow.IsDisposed
+                ? (_pluginWindow != null && !_pluginWindow.IsDisposed ? "插件设置已打开" : "前端已休眠")
                 : (_mainWindow.Visible ? "窗口已打开" : "窗口已隐藏");
             _activePopup.UpdateMetrics(_statusShort, state, _statusDotColor, tasks,
                 WaitingCount, _memory, _bridge != null, _activeTurns, _activeJobs);

@@ -167,6 +167,7 @@ namespace DshWebDesk
             {
                 bool dark = _settings.ResolveDarkMode();
                 if (_mainWindow != null && !_mainWindow.IsDisposed) _mainWindow.ApplyTheme(dark);
+                if (_pluginWindow != null && !_pluginWindow.IsDisposed) _pluginWindow.ApplyTheme(dark);
             });
         }
 
@@ -313,6 +314,7 @@ namespace DshWebDesk
                             if (dict.ContainsKey("trayPlugins") && _activePopup != null) LoadTrayPlugins();
                             bool dark = _settings.ResolveDarkMode();
                             if (_mainWindow != null && !_mainWindow.IsDisposed) _mainWindow.ApplyTheme(dark);
+                            if (_pluginWindow != null && !_pluginWindow.IsDisposed) _pluginWindow.ApplyTheme(dark);
                         });
                     }
                 }
@@ -869,7 +871,6 @@ namespace DshWebDesk
                     ownsPixelPng: true, initialSubtitle: _isReady ? "正在加载界面..." : "正在启动本地服务...");
                 _mainWindow = window;
                 window.BrowserFailed += () => RecoverWindow(window);
-                window.SettingsOpenFailed += () => ShowLocalToast("warning", "无法打开插件设置", "请确认插件已经安装并启用。");
                 window.SessionOpenFailed += () => ShowLocalToast("warning", "未能定位会话", "请在主窗口中查看任务。");
                 _windowNeedsNavigation = true;
                 if (_startupError != null) window.SetStartupError(_startupError);
@@ -1054,6 +1055,7 @@ namespace DshWebDesk
             CancelStartupTimer();
             _isReady = false;
             if (_bridge != null) { _bridge.Dispose(); _bridge = null; }
+            ClosePluginWindow();
             _pluginRows.Clear();
             if (_activePopup != null && !_activePopup.IsDisposed)
                 _activePopup.SetPlugins(new TrayPluginRow[0], ToggleTrayPlugin, OpenTraySettings);

@@ -190,6 +190,31 @@ namespace DshWebDesk
                     Check(menu.IsDisposed && popup.IsDisposed, "Gear did not close both menus");
                 }
             }
+            var pin = new Dictionary<string, object> { { "page", "tab:foo" }, { "label", "My plugin" } };
+            config.ApplyDictionary(new Dictionary<string, object> {
+                { "trayPlugins", new object[] { pin, pin, new Dictionary<string, object> { { "page", "https://example.org" } } } }
+            });
+            Check(config.trayPlugins.SequenceEqual(new[] { "tab:foo" }) &&
+                config.TrayPageLabels["tab:foo"] == "My plugin", "Invalid page pin");
+            var many = Enumerable.Range(1, 9).Select(i => new TrayPluginRow("tab:" + i, "Plugin " + i));
+            using (var popup = new WebDeskTrayPopup(
+                WebDeskTrayPopup.CreateMenu(true, true, false, null, null, null, null, null, null), true, 1f))
+            {
+                string opened = "";
+                popup.SetPlugins(many, row => { throw new Exception("Unexpected switch"); }, id => opened = id);
+                popup.OpenPlugins(true);
+                var menu = popup.PluginMenu;
+                var next = menu.Items.Single(item => item.Plugin == null);
+                Check(next.KeepOpen && menu.Items.Count(i => i.Gear) == 8, "Missing plugin pagination");
+                next.OnClick();
+                var page = menu.Items.Single(item => item.Plugin != null && !item.Gear);
+                Check(page.CanClick && !page.Plugin.HasSwitch && !page.KeepOpen && page.Label == "Plugin 9", "Invalid page row");
+                page.OnClick();
+                Check(opened == "tab:9", "Page row did not open the plugin");
+                opened = "";
+                menu.Items.Single(i => i.Gear).OnClick();
+                Check(opened == "tab:9", "Page gear did not open the plugin");
+            }
             // Exercise actual owned HWNDs with no visible windows or cursor movement.
             var main = WebDeskTrayPopup.CreateMenu(true, true, false, null, null, null, null, null, null);
             using (var popup = new WebDeskTrayPopup(main, true, 1f))
@@ -240,6 +265,35 @@ namespace DshWebDesk
             }
         }
 
+        private static async Task CheckPluginWindow(string dataDir, Uri service, string id, bool shared = false)
+        {
+            var iconPath = Environment.GetEnvironmentVariable("DSH_WEBDESK_PROBE_ICON");
+            using (var icon = NativeUi.LoadManagedIcon(iconPath, 32))
+            using (var window = new MainWebWindow(icon, iconPath, null, dataDir, () => true,
+                () => false, Console.Error.WriteLine, pluginPageId: id))
+            {
+                window.ShowInTaskbar = false;
+                window.Opacity = 0;
+                window.Show();
+                window.NavigateTo(service, service.AbsoluteUri);
+                await Until(() => window.CurrentPageUrl != null, "Settings view did not load");
+                var view = window.Controls.OfType<WebView2>().Single();
+                var core = view.CoreWebView2;
+                bool opened = false;
+                for (int i = 0; i < 60 && !opened; i++)
+                {
+                    opened = view.Visible && await core.ExecuteScriptAsync(
+                        "!!document.getElementById('test-" + id + "') && !document.querySelector('[data-slot=sidebar],[data-slot=main],[data-modal=settings]')") == "true";
+                    if (!opened) await Task.Delay(125);
+                }
+                Check(opened, "Missing standalone plugin page " + id);
+                Console.WriteLine("Opened standalone plugin " + id);
+                var pids = window.BrowserPids();
+                await core.ExecuteScriptAsync("document.getElementById('test-" + id + "').click()");
+                await Until(() => window.IsDisposed && (shared || pids.All(HasExited)), "Settings browser was not released");
+            }
+        }
+
         private static async Task Exercise(string dataDir, Uri service, bool fixture)
         {
             if (fixture) CheckOverlay(dataDir + ".overlay");
@@ -285,6 +339,11 @@ namespace DshWebDesk
                 TraySettings.GetInstanceKey(System.IO.Path.Combine(dataDir, "dsh-desk"), "custom"),
                 "Renaming must preserve a custom profile's browser data and notification key");
 
+            if (!fixture && Path.GetFileName(dataDir) == "real-user-data")
+            {
+                foreach (string id in new[] { "dsh-captions", "dsh-select", "section:fixture-third" })
+                    await CheckPluginWindow(dataDir, service, id);
+            }
             string target = service.AbsoluteUri;
             for (int cycle = 0; cycle < 2; cycle++)
             {
@@ -317,26 +376,19 @@ namespace DshWebDesk
                             if (!selected) await Task.Delay(120);
                         }
                         Check(selected, "Workspace did not select the requested session");
+                        if (!fixture && cycle == 0)
+                        {
+                            await CheckPluginWindow(dataDir, service, "tab:fixture-tab", true);
+                            Check(await core.ExecuteScriptAsync(
+                                "window.webdeskTestSelected === '" + desired + "' && !window.__webdeskPluginPage && " +
+                                "localStorage.getItem('test-page') === 'tab:fixture-tab' && !document.querySelector('[data-webdesk-page],[data-modal=settings]')")
+                                == "true", "Plugin tab disturbed the original session or lost shared storage");
+                        }
                         if (!fixture)
                             Check(await core.ExecuteScriptAsync(
                                 "Array.from(document.querySelectorAll('link[rel~=icon]')).some(i=>i.type==='image/png' && i.href.endsWith('/dsh-webdesk/api/icon.png'))")
                                 == "true", "Missing browser pixel icon");
                         Console.WriteLine("Selected session via " + (fixture ? "WebView2 fixture" : "DSH uiWorkspace"));
-                        if (!fixture && cycle == 1)
-                        {
-                            foreach (string id in new[] { "dsh-captions", "dsh-select" })
-                            {
-                                window.OpenPluginSettings(id);
-                                bool opened = false;
-                                for (int i = 0; i < 80 && !opened; i++)
-                                {
-                                    opened = await core.ExecuteScriptAsync("!!document.getElementById('test-" + id + "')") == "true";
-                                    if (!opened) await Task.Delay(125);
-                                }
-                                Check(opened, "Missing DSH settings section " + id);
-                                Console.WriteLine("Opened DSH settings " + id);
-                            }
-                        }
                     }
                     if (cycle == 0)
                     {

@@ -42,6 +42,7 @@ namespace DshWebDesk
 
         private readonly string _userDataDir;
         private readonly string _stateFilePath;
+        internal readonly string PluginPageId;
         private readonly string _iconFilePath;
         private readonly Func<bool> _shouldReleaseOnClose;
         private readonly Func<bool> _isDarkMode;
@@ -77,25 +78,15 @@ namespace DshWebDesk
         public string CurrentPageUrl { get; private set; }
         public event Action BrowserFailed;
         public event Action SessionOpenFailed;
-        public event Action SettingsOpenFailed;
-        private string _requestedPage;
-        private bool _openSettings;
+        private string _requestedSession;
         private int _selectionSerial;
         private bool _workspaceReady;
         private readonly System.Windows.Forms.Timer _selectionTimeout = new System.Windows.Forms.Timer { Interval = 20000 };
 
-        public void SelectSession(string id) { SelectPage(id, false); }
-
-        public void OpenPluginSettings(string id)
-        {
-            if (TraySettings.SupportsPlugin(id)) SelectPage(id, true);
-        }
-
-        private void SelectPage(string id, bool settings)
+        public void SelectSession(string id)
         {
             if (string.IsNullOrEmpty(id) || id.Length > 256 || IsDisposed) return;
-            _openSettings = settings;
-            _requestedPage = id;
+            _requestedSession = id;
             _selectionSerial++;
             _selectionTimeout.Stop();
             _selectionTimeout.Tick -= SelectionTimedOut;
@@ -107,33 +98,38 @@ namespace DshWebDesk
         private void SelectionTimedOut(object sender, EventArgs e)
         {
             _selectionTimeout.Stop();
-            _requestedPage = null;
-            var failed = _openSettings ? SettingsOpenFailed : SessionOpenFailed;
-            if (failed != null) failed();
+            _requestedSession = null;
+            if (SessionOpenFailed != null) SessionOpenFailed();
         }
 
         private void SendSelection()
         {
-            if (!_workspaceReady || _requestedPage == null || !_webViewReady || IsDisposed) return;
+            if (!_workspaceReady || _requestedSession == null || !_webViewReady || IsDisposed) return;
             var core = _webView.CoreWebView2;
             if (!TraySettings.IsSameWebOrigin(_serviceOrigin, core.Source)) return;
-            var message = new { type = _openSettings ? "webdesk.openSettings" : "webdesk.openSession", id = _requestedPage, serial = _selectionSerial };
+            var message = new { type = "webdesk.openSession", id = _requestedSession, serial = _selectionSerial };
             core.PostWebMessageAsJson(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(message));
         }
 
-        // The page may only acknowledge a pending navigation. No native commands or decisions.
+        // A standalone settings page may only reveal or close its own window.
         private void OnWorkspaceMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (IsDisposed || !TraySettings.IsSameWebOrigin(_serviceOrigin, e.Source)) return;
             string message;
             try { message = e.TryGetWebMessageAsString(); } catch { return; }
+            if (PluginPageId != null)
+            {
+                if (message == "webdesk.page.ready") RevealWebView();
+                else if (message == "webdesk.page.close" && IsHandleCreated) BeginInvoke(new Action(ForceClose));
+                return;
+            }
             if (message == "webdesk.ready") { _workspaceReady = true; SendSelection(); }
-            else if (_requestedPage != null && message == "webdesk.opened:" + _selectionSerial)
+            else if (_requestedSession != null && message == "webdesk.opened:" + _selectionSerial)
             {
                 _selectionTimeout.Stop();
-                _requestedPage = null;
+                _requestedSession = null;
             }
-            else if (_requestedPage != null && message == "webdesk.failed:" + _selectionSerial)
+            else if (_requestedSession != null && message == "webdesk.failed:" + _selectionSerial)
                 SelectionTimedOut(sender, e);
         }
         private bool _wasMaximized;
@@ -151,9 +147,10 @@ namespace DshWebDesk
             Func<bool> isDarkMode,
             Action<string> log,
             bool ownsPixelPng = false,
-            string initialSubtitle = null)
+            string initialSubtitle = null, string pluginPageId = null)
         {
             Disposed += (s, e) => _selectionTimeout.Dispose();
+            PluginPageId = pluginPageId;
             _iconFilePath = iconFilePath;
             _userDataDir = userDataDir;
             _stateFilePath = Path.Combine(userDataDir, "window-state.txt");
@@ -170,8 +167,8 @@ namespace DshWebDesk
 
             int maxAllowedW = Math.Max(320, targetWa.Width - 40);
             int maxAllowedH = Math.Max(240, targetWa.Height - 40);
-            int minW = Math.Min(NativeUi.Scale(760, initDpi), maxAllowedW);
-            int minH = Math.Min(NativeUi.Scale(460, initDpi), maxAllowedH);
+            int minW = Math.Min(NativeUi.Scale(PluginPageId == null ? 760 : 420, initDpi), maxAllowedW);
+            int minH = Math.Min(NativeUi.Scale(PluginPageId == null ? 460 : 340, initDpi), maxAllowedH);
 
             // Default to a balanced 16:9 windowed landscape rectangle (1280x720 visible DWM bounds at 100% DPI),
             // leaving comfortable desktop margins and preserving the 16:9 ratio on smaller or high-DPI screens.
@@ -183,6 +180,11 @@ namespace DshWebDesk
             {
                 targetVisH = maxVisH;
                 targetVisW = (int)Math.Round(targetVisH * 16.0 / 9.0);
+            }
+            if (PluginPageId != null)
+            {
+                targetVisW = Math.Min(NativeUi.Scale(720, initDpi), maxVisW);
+                targetVisH = Math.Min(NativeUi.Scale(690, initDpi), maxVisH);
             }
             Size outerDef = SizeFromClientSize(new Size(Math.Max(1, targetVisW - 2), Math.Max(1, targetVisH - 2)));
             int defW = Math.Max(minW, Math.Min(outerDef.Width, maxAllowedW));
@@ -211,6 +213,11 @@ namespace DshWebDesk
                 initDpi,
                 lockDpi: false,
                 icon: icon);
+            if (PluginPageId != null)
+            {
+                _titleBar.IsPluginPage = true;
+                _titleBar.Text = "插件设置";
+            }
 
             _splash = new WebDeskSplashPanel(
                 icon,
@@ -238,7 +245,7 @@ namespace DshWebDesk
             Controls.Add(_splash);
             Controls.Add(_titleBar);
 
-            LoadSavedWindowState();
+            if (PluginPageId == null) LoadSavedWindowState();
             _titleBar.SetMaximized(WindowState == FormWindowState.Maximized);
         }
 
@@ -535,8 +542,16 @@ namespace DshWebDesk
         private void StartRevealFallback()
         {
             if (_revealFallbackTimer != null) return;
-            _revealFallbackTimer = new System.Windows.Forms.Timer { Interval = 2800 };
-            _revealFallbackTimer.Tick += (s, e) => RevealWebView();
+            _revealFallbackTimer = new System.Windows.Forms.Timer { Interval = PluginPageId == null ? 2800 : 18000 };
+            _revealFallbackTimer.Tick += (s, e) =>
+            {
+                if (PluginPageId == null) RevealWebView();
+                else
+                {
+                    _revealFallbackTimer.Stop();
+                    SetStartupError("未能加载插件设置，请确认插件已启用后重试。");
+                }
+            };
             _revealFallbackTimer.Start();
         }
 
@@ -554,7 +569,7 @@ namespace DshWebDesk
             _workspaceReady = false;
             _pendingUrl = url;
             CurrentPageUrl = null;
-            if (_splash != null) _splash.SetSubtitle("正在加载界面...");
+            if (_splash != null) _splash.SetSubtitle(PluginPageId == null ? "正在加载界面..." : "正在加载插件设置...");
             if (_webViewReady)
             {
                 StartRevealFallback();
@@ -602,6 +617,15 @@ namespace DshWebDesk
                 core.Settings.IsZoomControlEnabled = true;
                 core.Settings.IsWebMessageEnabled = true;
                 core.WebMessageReceived += OnWorkspaceMessage;
+                if (PluginPageId != null)
+                {
+                    // Isolated to this control: never select a settings view from a shared URL or cookie.
+                    var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                        "if(self===top && location.origin===" + json.Serialize(_serviceOrigin.GetLeftPart(UriPartial.Authority)) +
+                        ")Object.defineProperty(window,'__webdeskPluginPage',{value:" + json.Serialize(PluginPageId) + "});");
+                    if (IsDisposed || _allowClose) return;
+                }
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.IsGeneralAutofillEnabled = false;
                 core.Settings.IsPasswordAutosaveEnabled = false;
@@ -613,6 +637,11 @@ namespace DshWebDesk
                     {
                         var title = core.DocumentTitle;
                         Text = string.IsNullOrWhiteSpace(title) ? "DSH WebDesk" : title;
+                        if (PluginPageId != null)
+                        {
+                            _titleBar.Text = Text;
+                            _titleBar.Invalidate();
+                        }
                     }
                 };
 
@@ -630,7 +659,7 @@ namespace DshWebDesk
                 core.NavigationCompleted += (s, e) =>
                 {
                     if (IsDisposed || _allowClose) return;
-                    RevealWebView();
+                    if (PluginPageId == null) RevealWebView();
                     if (e.IsSuccess && e.HttpStatusCode >= 200 && e.HttpStatusCode < 400 &&
                         TraySettings.IsSameWebOrigin(_serviceOrigin, core.Source)) CurrentPageUrl = core.Source;
                     if (!Visible) SuspendHiddenView();
@@ -713,7 +742,7 @@ namespace DshWebDesk
                 _wasMaximized = false;
                 _savedNormalBounds = Bounds;
             }
-            SaveWindowStateToDisk();
+            if (PluginPageId == null) SaveWindowStateToDisk();
         }
 
         private void LoadSavedWindowState()

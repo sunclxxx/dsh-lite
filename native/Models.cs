@@ -25,6 +25,8 @@ namespace DshWebDesk
         public bool lazyWindowsMcp = true;
         public string[] trayPlugins = { "dsh-captions", "dsh-select" };
 
+        public readonly Dictionary<string, string> TrayPageLabels = new Dictionary<string, string>();
+
         public static bool SupportsPlugin(string id)
         {
             return id == "dsh-captions" || id == "dsh-select";
@@ -207,10 +209,23 @@ namespace DshWebDesk
             if (dict.TryGetValue("trayPlugins", out v) && v is System.Collections.IList)
             {
                 var ids = new List<string>();
+                TrayPageLabels.Clear();
                 foreach (var item in (System.Collections.IList)v)
                 {
                     string id = item as string;
                     if (SupportsPlugin(id) && !ids.Contains(id)) ids.Add(id);
+                    var page = item as Dictionary<string, object>;
+                    object raw;
+                    if (page == null || !page.TryGetValue("page", out raw)) continue;
+                    id = raw as string;
+                    if (id == null || !Regex.IsMatch(id, @"^(section|tab):[^\s\x00-\x1f\x7f]{1,128}\z") ||
+                        id == "section:plugins" || id == "section:dsh-webdesk" || id == "section:dsh-captions" ||
+                        id == "section:dsh-select" || ids.Contains(id)) continue;
+                    var label = page.TryGetValue("label", out raw) ? raw as string : null;
+                    label = Regex.Replace(label ?? "", @"[\x00-\x1f\x7f]", " ").Trim();
+                    if (label.Length == 0) label = id.Substring(id.IndexOf(':') + 1);
+                    TrayPageLabels[id] = label.Length > 64 ? label.Substring(0, 64) : label;
+                    ids.Add(id);
                 }
                 trayPlugins = ids.ToArray();
             }

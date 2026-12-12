@@ -39,7 +39,7 @@ namespace DshWebDesk
         public bool Enabled = true;
         public bool CanClick
         {
-            get { return Enabled && (Plugin == null || (Gear ? !Plugin.Missing : !Plugin.Busy && Plugin.Enabled.HasValue)); }
+            get { return Enabled && (Plugin == null || !Plugin.HasSwitch || (Gear ? !Plugin.Missing : !Plugin.Busy && Plugin.Enabled.HasValue)); }
         }
         public bool IsDanger;
         public Color DotColor;
@@ -175,7 +175,8 @@ namespace DshWebDesk
             foreach (var row in rows)
             {
                 _pluginItems.Add(new TrayPopupItem { Kind = "action", Plugin = row,
-                    Label = row.Name, IconKind = row.Id, KeepOpen = true, OnClick = () => toggle(row) });
+                    Label = row.Name, IconKind = row.HasSwitch ? row.Id : "plugins", KeepOpen = row.HasSwitch,
+                    OnClick = () => { if (row.HasSwitch) toggle(row); else settings(row.Id); } });
                 _pluginItems.Add(new TrayPopupItem { Kind = "action", Plugin = row, Gear = true,
                     Label = row.Name + "设置", IconKind = "gear", OnClick = () => settings(row.Id) });
             }
@@ -214,13 +215,36 @@ namespace DshWebDesk
             _pluginDelay.Start();
         }
 
+        // A row consists of its title/switch and a separate gear hit target.
+        private List<TrayPopupItem> PluginPage(int index)
+        {
+            const int pageSize = 8 * 2;
+            if (_pluginItems.Count <= pageSize) return _pluginItems;
+            int pages = (_pluginItems.Count + pageSize - 1) / pageSize;
+            int start = index * pageSize;
+            var items = _pluginItems.GetRange(start, Math.Min(pageSize, _pluginItems.Count - start));
+            items.Add(new TrayPopupItem { Kind = "action", KeepOpen = true, Label = "下一页插件",
+                Secondary = (index + 1) + " / " + pages, OnClick = () =>
+                {
+                    var menu = PluginMenu;
+                    if (menu == null) return;
+                    menu._items.Clear();
+                    menu._items.AddRange(PluginPage((index + 1) % pages));
+                    menu._hoverIndex = -1;
+                    menu.ComputeLayout();
+                    PositionPlugins(Screen.FromRectangle(Bounds).WorkingArea);
+                    menu.Invalidate();
+                } });
+            return items;
+        }
+
         internal void OpenPlugins(bool keyboard)
         {
             if (_pluginEntry == null || IsDisposed || Disposing) return;
             if (_pluginDelay != null) _pluginDelay.Stop();
             if (PluginMenu == null)
             {
-                PluginMenu = new WebDeskTrayPopup(_pluginItems, _pal.Dark, _dpi, this);
+                PluginMenu = new WebDeskTrayPopup(PluginPage(0), _pal.Dark, _dpi, this);
                 PositionPlugins(Screen.FromRectangle(Bounds).WorkingArea);
                 if (_readPlugins != null) _readPlugins();
                 if (Visible) PluginMenu.Show(this);
@@ -229,7 +253,7 @@ namespace DshWebDesk
             }
             if (keyboard)
             {
-                PluginMenu._hoverIndex = _pluginItems.FindIndex(i => !i.Gear && !i.Plugin.Missing);
+                PluginMenu._hoverIndex = PluginMenu._items.FindIndex(i => !i.Gear && (i.Plugin == null || !i.Plugin.Missing));
                 PluginMenu.Invalidate();
             }
         }
@@ -648,7 +672,7 @@ namespace DshWebDesk
                             g.DrawLines(pen, new[] { new PointF(x - dx, cy - 3.5f * _dpi),
                                 new PointF(x + dx, cy), new PointF(x - dx, cy + 3.5f * _dpi) });
                     }
-                    else if (item.Plugin != null)
+                    else if (item.Plugin != null && item.Plugin.HasSwitch)
                     {
                         rightReserve = S(54);
                         if (item.Plugin.Busy || !item.Plugin.Enabled.HasValue)
