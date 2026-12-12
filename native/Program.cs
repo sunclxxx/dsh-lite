@@ -31,6 +31,10 @@ namespace DshWebDesk
                         new TrayPluginRow("dsh-captions") { Enabled = false },
                         new TrayPluginRow("dsh-select") { Enabled = true }
                     }, row => {}, id => {});
+                    // A bottom-right tray normally opens the plugin menu on the left.
+                    popup.Location = new Point(500, 0);
+                    var work = new Rectangle(0, 0, popup.Right, popup.Height);
+                    popup.PositionPlugins(work);
                     popup.UpdateMetrics("运行中 · 3080", "窗口已隐藏", Color.FromArgb(34, 197, 94), "0", 0,
                         new MemorySample { Shell = 25L << 20, Service = 345L << 20, Helpers = 64L << 20 }, false, 0, 0);
                     using (var idle = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
@@ -38,6 +42,21 @@ namespace DshWebDesk
                         popup.RenderToBitmap(idle, -1);
                         idle.Save(Path.Combine(outDir, "preview_idle_" + suffix + ".png"), ImageFormat.Png);
                     }
+                    popup.OpenPlugins(false);
+                    popup.PositionPlugins(work);
+                    var flyout = popup.PluginMenu;
+                    using (var preview = new Bitmap(popup.Right - flyout.Left, popup.Height, PixelFormat.Format32bppArgb))
+                    using (var main = new Bitmap(popup.Width, popup.Height))
+                    using (var plugins = new Bitmap(flyout.Width, flyout.Height))
+                    using (var g = Graphics.FromImage(preview))
+                    {
+                        popup.RenderToBitmap(main, -1);
+                        flyout.RenderToBitmap(plugins, -1);
+                        g.DrawImageUnscaled(main, popup.Left - flyout.Left, 0);
+                        g.DrawImageUnscaled(plugins, 0, flyout.Top - popup.Top);
+                        preview.Save(Path.Combine(outDir, "preview_plugins_" + suffix + ".png"), ImageFormat.Png);
+                    }
+                    popup.ClosePlugins();
                     popup.SetTasks(new List<TrayTaskRow> {
                         new TrayTaskRow { Title = "整理项目文档 · Edit", Category = "待审批", Waiting = true, SessionId = "1" },
                         new TrayTaskRow { Title = "数据分析方案", Category = "待回复", Waiting = true, SessionId = "2" },

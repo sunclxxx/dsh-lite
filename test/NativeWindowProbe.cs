@@ -80,7 +80,7 @@ namespace DshWebDesk
             }
         }
 
-        private static void CheckTrayControls()
+        private static async Task CheckTrayControls()
         {
             var config = new TraySettings();
             config.ApplyDictionary(new Dictionary<string, object> {
@@ -95,7 +95,17 @@ namespace DshWebDesk
                     var rows = config.trayPlugins.Select(id => new TrayPluginRow(id) { Enabled = true }).ToArray();
                     int emptyHeight = popup.Height;
                     string changed = "", opened = "";
-                    popup.SetPlugins(rows, row => changed = row.Id, id => opened = id);
+                    int reads = 0;
+                    popup.SetPlugins(rows.Take(1), row => {}, id => {});
+                    int onePluginHeight = popup.Height;
+                    popup.SetPlugins(new TrayPluginRow[0], row => {}, id => {});
+                    Check(popup.Height == emptyHeight && !items.Any(i => i.IconKind == "plugins"), "Hidden plugins left a gap");
+                    popup.SetPlugins(rows, row => changed = row.Id, id => opened = id, () => reads++);
+                    var entry = items.Single(i => i.IconKind == "plugins");
+                    var actions = items.Where(i => i.Kind == "action").ToArray();
+                    Check(actions.Length == 7 && actions.All(i => i.Plugin == null && i.Bounds.Width == popup.Width) &&
+                        actions.Select(i => i.Bounds.Y).Distinct().Count() == 7, "Expected one plugin entry and six full rows");
+                    Check(popup.Height == onePluginHeight && popup.PluginMenu == null && reads == 0, "Eager plugin menu");
                     int idleHeight = popup.Height;
                     popup.SetTasks(new List<TrayTaskRow> { new TrayTaskRow { SessionId = "test" } }, row => { });
                     Check(popup.Height > idleHeight && idleHeight > emptyHeight, "Missing task or plugin rows");
@@ -108,8 +118,52 @@ namespace DshWebDesk
                     Check(popup.Height == idleHeight, "Task area left a gap");
                     var mouse = typeof(WebDeskTrayPopup).GetMethod("OnMouseClick",
                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                    var gear = items.First(i => i.Gear);
-                    Action<int> click = x => mouse.Invoke(popup, new object[] {
+                    var move = typeof(WebDeskTrayPopup).GetMethod("OnMouseMove",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    var leave = typeof(WebDeskTrayPopup).GetMethod("OnMouseLeave",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    var keyDown = typeof(WebDeskTrayPopup).GetMethod("OnKeyDown",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    Action<Keys> key = code => keyDown.Invoke(popup, new object[] { new KeyEventArgs(code) });
+                    Action<WebDeskTrayPopup, int> hover = (target, y) => move.Invoke(target, new object[] {
+                        new MouseEventArgs(MouseButtons.None, 0, 10, y, 0) });
+                    hover(popup, entry.Bounds.Top + 8);
+                    await Until(() => popup.PluginMenu != null, "Hover failed to open plugin menu");
+                    var menu = popup.PluginMenu;
+                    Check(reads == 1 && menu.Items.Count() == 4 && popup.Height == idleHeight, "Bad plugin menu layout");
+                    var screen = new System.Drawing.Rectangle(-1920, -100, 1920, 1080);
+                    popup.Location = new System.Drawing.Point(screen.Right - popup.Width - 5, screen.Bottom - popup.Height);
+                    popup.PositionPlugins(screen);
+                    Check(menu.Right <= popup.Left && screen.Contains(menu.Bounds), "Clipped left flyout");
+                    popup.Left = screen.Left + 5;
+                    popup.PositionPlugins(screen);
+                    Check(menu.Left >= popup.Right && screen.Contains(menu.Bounds), "Clipped right flyout");
+                    if (scale == 1f)
+                    {
+                        // Cross a different menu row on the diagonal, then enter the flyout.
+                        hover(popup, actions[1].Bounds.Top + 5);
+                        leave.Invoke(popup, new object[] { EventArgs.Empty });
+                        await Task.Delay(60);
+                        hover(menu, 8);
+                        await Task.Delay(340);
+                        Check(popup.PluginMenu == menu && reads == 1, "Flyout closed during pointer transfer");
+                        leave.Invoke(menu, new object[] { EventArgs.Empty });
+                        await Until(() => popup.PluginMenu == null, "Pointer leave kept the flyout open");
+                        Check(menu.IsDisposed && !popup.IsDisposed, "Dismissal leaked a window or closed the root");
+                        key(Keys.Down);
+                        key(Keys.Right);
+                        Check(popup.PluginMenu != null, "Right did not expand");
+                        key(Keys.Escape);
+                        Check(popup.PluginMenu == null && !popup.IsDisposed, "Escape did not return to the root");
+                        key(Keys.Enter);
+                        menu = popup.PluginMenu;
+                        Check(menu != null && reads == 3, "Reopening did not refresh plugins");
+                    }
+                    foreach (var item in menu.Items)
+                        Check(menu.ClientRectangle.Contains(item.Bounds) &&
+                            !menu.Items.Any(i => i != item && i.Bounds.IntersectsWith(item.Bounds)), "Bad flyout hit targets");
+                    var gear = menu.Items.First(i => i.Gear);
+                    Action<int> click = x => mouse.Invoke(menu, new object[] {
                         new MouseEventArgs(MouseButtons.Left, 1, x, gear.Bounds.Top + gear.Bounds.Height / 2, 0) });
                     rows[0].Missing = true;
                     rows[0].Enabled = null;
@@ -120,10 +174,7 @@ namespace DshWebDesk
                     rows[0].Enabled = false;
                     click(gear.Bounds.Left - 1);
                     Check(changed == "dsh-select" && opened == "" && !popup.IsDisposed, "Switch hit the gear");
-                    var keyDown = typeof(WebDeskTrayPopup).GetMethod("OnKeyDown",
-                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                    Action<Keys> key = code => keyDown.Invoke(popup, new object[] { new KeyEventArgs(code) });
-                    key(Keys.Down);
+                    hover(menu, gear.Bounds.Top + 3);
                     key(Keys.Down);
                     key(Keys.Space);
                     Check(changed == "dsh-captions" && opened == "", "Down did not reach the next plugin");
@@ -136,7 +187,29 @@ namespace DshWebDesk
                     }
                     else click(gear.Bounds.Left);
                     Check(opened == "dsh-select" && changed == "", "Gear toggled the switch");
+                    Check(menu.IsDisposed && popup.IsDisposed, "Gear did not close both menus");
                 }
+            }
+            // Exercise actual owned HWNDs with no visible windows or cursor movement.
+            var main = WebDeskTrayPopup.CreateMenu(true, true, false, null, null, null, null, null, null);
+            using (var popup = new WebDeskTrayPopup(main, true, 1f))
+            {
+                popup.Opacity = 0;
+                var work = Screen.PrimaryScreen.WorkingArea;
+                popup.Location = new System.Drawing.Point(work.Left + 20, work.Top + 90);
+                popup.SetPlugins(new[] { new TrayPluginRow("dsh-select") { Enabled = true } },
+                    row => {}, id => {}, () => popup.PluginMenu.Opacity = 0);
+                popup.Show();
+                popup.OpenPlugins(false);
+                var menu = popup.PluginMenu;
+                Check(menu != null && menu.Visible && menu.Owner == popup && popup.Visible, "Flyout lost the root");
+                Check(SendMessage(menu.Handle, 0x0021, popup.Handle, new IntPtr(1)).ToInt32() == 3,
+                    "A flyout click would deactivate the main menu");
+                int y = menu.Top;
+                popup.SetTasks(new List<TrayTaskRow> { new TrayTaskRow { SessionId = "test" } }, row => { });
+                Check(popup.PluginMenu == menu && menu.Visible && menu.Top == y, "Task updates displaced the flyout");
+                popup.Close();
+                Check(menu.IsDisposed, "Closing the root left a flyout behind");
             }
             Console.WriteLine("Verified tray plugin controls at 100%, 125%, 150% and 200%");
         }
@@ -316,7 +389,7 @@ namespace DshWebDesk
                     try
                     {
                         var service = new Uri(Environment.GetEnvironmentVariable("DSH_WEBDESK_PROBE_URL"));
-                        CheckTrayControls();
+                        await CheckTrayControls();
                         await Exercise(args[0], service, args.Length == 1);
                         result = 0;
                     }

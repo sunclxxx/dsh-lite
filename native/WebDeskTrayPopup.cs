@@ -35,7 +35,7 @@ namespace DshWebDesk
         public string Label;
         public string Secondary;
         public TrayPluginRow Plugin;
-        public bool Gear, Tile;
+        public bool Gear;
         public bool Enabled = true;
         public bool CanClick
         {
@@ -58,6 +58,14 @@ namespace DshWebDesk
         private readonly NeutralPalette _pal;
         private readonly float _dpi;
         private int _hoverIndex = -1;
+        private readonly WebDeskTrayPopup _parentMenu;
+        private readonly List<TrayPopupItem> _pluginItems = new List<TrayPopupItem>();
+        private TrayPopupItem _pluginEntry;
+        private Action _readPlugins;
+        private Timer _pluginDelay;
+        private bool _opensLeft;
+        internal WebDeskTrayPopup PluginMenu { get; private set; }
+        internal IEnumerable<TrayPopupItem> Items { get { return _items; } }
         private string[] _readings = { "—", "—", "…" };
         private string[] _details = { "统计中", "", "", "" };
         private string _taskSummary = "会话与后台作业";
@@ -82,9 +90,10 @@ namespace DshWebDesk
             Invalidate();
         }
 
-        public WebDeskTrayPopup(List<TrayPopupItem> items, bool dark, float dpiOverride = 0f)
+        public WebDeskTrayPopup(List<TrayPopupItem> items, bool dark, float dpiOverride = 0f, WebDeskTrayPopup parentMenu = null)
         {
             _items = items;
+            _parentMenu = parentMenu;
             _pal = new NeutralPalette(dark);
             _dpi = dpiOverride > 0f ? dpiOverride : NativeUi.GetDpiScaleForPoint(Cursor.Position);
 
@@ -92,7 +101,9 @@ namespace DshWebDesk
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
-            TopMost = true;
+            // WinForms activates a TopMost form while creating its handle. The flyout
+            // inherits the owner's stacking order without taking the owner's focus.
+            TopMost = parentMenu == null;
             DoubleBuffered = true;
             KeyPreview = true;
             BackColor = _pal.Surface;
@@ -109,8 +120,22 @@ namespace DshWebDesk
                 var cp = base.CreateParams;
                 cp.ClassStyle |= CS_DROPSHADOW;
                 cp.ExStyle |= WS_EX_TOOLWINDOW;
+                if (_parentMenu != null) cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
                 return cp;
             }
+        }
+
+        // The root owns keyboard focus and closes both menus on outside activation.
+        protected override bool ShowWithoutActivation { get { return _parentMenu != null; } }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (_parentMenu != null && m.Msg == 0x0021) // WM_MOUSEACTIVATE
+            {
+                m.Result = new IntPtr(3); // MA_NOACTIVATE: deliver the click without closing the root.
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -126,42 +151,129 @@ namespace DshWebDesk
                 new TrayPopupItem { Kind = "header" },
                 new TrayPopupItem { Kind = "metrics" },
                 new TrayPopupItem { Kind = "separator" },
-                new TrayPopupItem { Kind = "action", Tile = true, IconKind = "window", Label = "打开窗口", OnClick = show },
-                new TrayPopupItem { Kind = "action", Tile = true, IconKind = "hibernate", Label = hasWindow ? "休眠界面" : "界面已休眠", Enabled = hasWindow, OnClick = release },
-                new TrayPopupItem { Kind = "action", Tile = true, IconKind = "reload", Label = "重载界面", Enabled = ready, OnClick = reload },
-                new TrayPopupItem { Kind = "action", Tile = true, IconKind = "restart", Label = attached ? "终端管理中" : "重启服务", Enabled = !attached, OnClick = restart },
-                new TrayPopupItem { Kind = "action", Tile = true, IconKind = "log", Label = "运行日志", OnClick = log },
-                new TrayPopupItem { Kind = "action", Tile = true, IconKind = "exit", Label = attached ? "断开并退出" : "退出", IsDanger = true, OnClick = exit }
+                new TrayPopupItem { Kind = "action", IconKind = "window", Label = "打开窗口", OnClick = show },
+                new TrayPopupItem { Kind = "action", IconKind = "hibernate", Label = hasWindow ? "休眠界面" : "界面已休眠", Enabled = hasWindow, OnClick = release },
+                new TrayPopupItem { Kind = "action", IconKind = "reload", Label = "重载界面", Enabled = ready, OnClick = reload },
+                new TrayPopupItem { Kind = "action", IconKind = "restart", Label = attached ? "终端管理中" : "重启服务", Enabled = !attached, OnClick = restart },
+                new TrayPopupItem { Kind = "action", IconKind = "log", Label = "运行日志", OnClick = log },
+                new TrayPopupItem { Kind = "action", IconKind = "exit", Label = attached ? "断开并退出" : "退出", IsDanger = true, OnClick = exit }
             };
         }
 
-        public void SetPlugins(IEnumerable<TrayPluginRow> rows, Action<TrayPluginRow> toggle, Action<string> settings)
+        public void SetPlugins(IEnumerable<TrayPluginRow> rows, Action<TrayPluginRow> toggle,
+            Action<string> settings, Action read = null)
         {
-            var bottom = Bottom;
-            _items.RemoveAll(i => i.Plugin != null || i.Kind == "pluginRule");
+            int bottom = Bottom;
+            ClosePlugins();
+            _items.RemoveAll(i => i == _pluginEntry || i.Kind == "pluginRule");
+            _pluginEntry = null;
+            _pluginItems.Clear();
+            _readPlugins = read;
             _hoverIndex = -1;
-            int index = _items.FindIndex(i => i.Tile);
+            int index = _items.FindIndex(i => i.Kind == "action" && !i.IsTask);
             if (index < 0) return;
-            bool any = false;
-            foreach (var plugin in rows)
+            foreach (var row in rows)
             {
-                var row = plugin;
-                any = true;
-                _items.Insert(index++, new TrayPopupItem { Kind = "action", Plugin = row,
+                _pluginItems.Add(new TrayPopupItem { Kind = "action", Plugin = row,
                     Label = row.Name, IconKind = row.Id, KeepOpen = true, OnClick = () => toggle(row) });
-                _items.Insert(index++, new TrayPopupItem { Kind = "action", Plugin = row, Gear = true,
+                _pluginItems.Add(new TrayPopupItem { Kind = "action", Plugin = row, Gear = true,
                     Label = row.Name + "设置", IconKind = "gear", OnClick = () => settings(row.Id) });
             }
-            if (any) _items.Insert(index, new TrayPopupItem { Kind = "pluginRule" });
+            if (_pluginItems.Count > 0)
+            {
+                _pluginEntry = new TrayPopupItem { Kind = "action", Label = "插件", IconKind = "plugins",
+                    KeepOpen = true, OnClick = () => OpenPlugins(true) };
+                _items.Insert(index, _pluginEntry);
+                _items.Insert(index + 1, new TrayPopupItem { Kind = "pluginRule" });
+            }
             UpdatePlacement(bottom);
         }
 
+        // Delay opening when passing over the row and allow diagonal travel to the flyout.
+        private void SchedulePlugins(bool open)
+        {
+            if (_pluginEntry == null || IsDisposed || Disposing) return;
+            if (open == (PluginMenu != null))
+            {
+                if (_pluginDelay != null) _pluginDelay.Stop();
+                return;
+            }
+            if (_pluginDelay == null)
+            {
+                _pluginDelay = new Timer();
+                _pluginDelay.Tick += (s, e) =>
+                {
+                    if (PluginMenu == null) OpenPlugins(false);
+                    else if (Visible && (PluginMenu.Bounds.Contains(Cursor.Position) ||
+                        _pluginEntry.Bounds.Contains(PointToClient(Cursor.Position)))) _pluginDelay.Stop();
+                    else ClosePlugins();
+                };
+            }
+            if (_pluginDelay.Enabled) return;
+            _pluginDelay.Interval = open ? 120 : 280;
+            _pluginDelay.Start();
+        }
+
+        internal void OpenPlugins(bool keyboard)
+        {
+            if (_pluginEntry == null || IsDisposed || Disposing) return;
+            if (_pluginDelay != null) _pluginDelay.Stop();
+            if (PluginMenu == null)
+            {
+                PluginMenu = new WebDeskTrayPopup(_pluginItems, _pal.Dark, _dpi, this);
+                PositionPlugins(Screen.FromRectangle(Bounds).WorkingArea);
+                if (_readPlugins != null) _readPlugins();
+                if (Visible) PluginMenu.Show(this);
+                if (IsDisposed || PluginMenu == null) return;
+                Invalidate();
+            }
+            if (keyboard)
+            {
+                PluginMenu._hoverIndex = _pluginItems.FindIndex(i => !i.Gear && !i.Plugin.Missing);
+                PluginMenu.Invalidate();
+            }
+        }
+
+        internal void ClosePlugins()
+        {
+            if (_pluginDelay != null) _pluginDelay.Stop();
+            var menu = PluginMenu;
+            if (menu == null) return;
+            PluginMenu = null;
+            menu.Dispose();
+            Invalidate();
+        }
+
+        internal void PositionPlugins(Rectangle work)
+        {
+            if (_pluginEntry == null) return;
+            int gap = S(2), left = Left - work.Left, right = work.Right - Right;
+            _opensLeft = right < S(PluginWidth) + gap && left > right;
+            if (PluginMenu == null) return;
+            int x = _opensLeft ? Left - gap - PluginMenu.Width : Right + gap;
+            int y = Top + _pluginEntry.Bounds.Top + (_pluginEntry.Bounds.Height - PluginMenu.Height) / 2;
+            PluginMenu.Location = new Point(Math.Max(work.Left, Math.Min(x, work.Right - PluginMenu.Width)),
+                Math.Max(work.Top, Math.Min(y, work.Bottom - PluginMenu.Height)));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_pluginDelay != null) { _pluginDelay.Dispose(); _pluginDelay = null; }
+                if (PluginMenu != null) { PluginMenu.Dispose(); PluginMenu = null; }
+            }
+            base.Dispose(disposing);
+        }
+
+        private const int PluginWidth = 194;
         private const int PageSize = 4;
         private int _taskPage;
 
         public void SetTasks(List<TrayTaskRow> rows, Action<TrayTaskRow> open)
         {
             int bottom = Bottom;
+            var previous = _hoverIndex >= 0 ? _items[_hoverIndex] : null;
             _items.RemoveAll(item => item.IsTask);
             _hoverIndex = -1;
             int first = _items.FindIndex(item => item.Kind == "action");
@@ -180,29 +292,28 @@ namespace DshWebDesk
                     Label = "下一页任务", Secondary = (_taskPage + 1) + " / " + pages,
                     OnClick = () => { _taskPage = (_taskPage + 1) % pages; SetTasks(rows, open); } });
             if (rows.Count > 0) _items.Insert(first, new TrayPopupItem { Kind = "separator", IsTask = true });
+            if (previous != null && !previous.IsTask) _hoverIndex = _items.IndexOf(previous);
             UpdatePlacement(bottom);
         }
 
         private void UpdatePlacement(int bottom)
         {
             ComputeLayout();
-            if (Visible) Top = Math.Max(Screen.FromControl(this).WorkingArea.Top + S(4), bottom - Height);
+            if (Visible)
+            {
+                var work = Screen.FromControl(this).WorkingArea;
+                Top = Math.Max(work.Top + S(4), bottom - Height);
+                PositionPlugins(work);
+            }
             Invalidate();
         }
 
         private void ComputeLayout()
         {
-            int width = S(242), y = S(4), col = 0;
+            int width = S(_parentMenu == null ? 242 : PluginWidth), y = S(4);
             foreach (var item in _items)
             {
-                if (item.Tile)
-                {
-                    int half = width / 2;
-                    item.Bounds = new Rectangle(col * half, y, col == 0 ? half : width - half, S(28));
-                    col = 1 - col;
-                    if (col == 0) y += S(28);
-                }
-                else if (item.Plugin != null)
+                if (item.Plugin != null)
                 {
                     int split = width - S(38);
                     item.Bounds = new Rectangle(item.Gear ? split : 0, y, item.Gear ? width - split : split, S(29));
@@ -234,6 +345,7 @@ namespace DshWebDesk
             if (y + Height > screen.Bottom - margin) y = screen.Bottom - Height - margin;
 
             Location = new Point(x, y);
+            PositionPlugins(screen);
             Show();
             Activate();
             NativeUi.SetForegroundWindow(Handle);
@@ -251,7 +363,7 @@ namespace DshWebDesk
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            Close();
+            if (_parentMenu == null && !Disposing && !IsDisposed) Close();
         }
 
         protected override bool IsInputKey(Keys keyData)
@@ -264,6 +376,29 @@ namespace DshWebDesk
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (PluginMenu != null)
+            {
+                var menu = PluginMenu;
+                if (e.KeyCode == Keys.Escape || (e.KeyCode == Keys.Left &&
+                    (menu._hoverIndex < 0 || !menu._items[menu._hoverIndex].Gear)))
+                {
+                    ClosePlugins();
+                    _hoverIndex = _items.IndexOf(_pluginEntry);
+                }
+                else
+                {
+                    SchedulePlugins(true);
+                    menu.OnKeyDown(e);
+                }
+                return;
+            }
+            if (_pluginDelay != null) _pluginDelay.Stop();
+            if (_hoverIndex >= 0 && _items[_hoverIndex] == _pluginEntry &&
+                (e.KeyCode == Keys.Right || (_opensLeft && e.KeyCode == Keys.Left)))
+            {
+                OpenPlugins(true);
+                return;
+            }
             if (e.KeyCode == Keys.Escape)
             {
                 Close();
@@ -325,6 +460,8 @@ namespace DshWebDesk
                     break;
                 }
             }
+            if (_parentMenu != null) _parentMenu.SchedulePlugins(true);
+            else SchedulePlugins(next >= 0 && _items[next] == _pluginEntry);
             if (next != _hoverIndex)
             {
                 _hoverIndex = next;
@@ -336,6 +473,7 @@ namespace DshWebDesk
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            (_parentMenu ?? this).SchedulePlugins(false);
             if (_hoverIndex != -1)
             {
                 _hoverIndex = -1;
@@ -363,7 +501,8 @@ namespace DshWebDesk
         {
             if (!item.CanClick) return;
             var cb = item.OnClick;
-            if (!item.KeepOpen) Close();
+            if (_parentMenu != null) _parentMenu.SchedulePlugins(true);
+            if (!item.KeepOpen) (_parentMenu ?? this).Close();
             if (cb != null) cb();
         }
 
@@ -469,7 +608,8 @@ namespace DshWebDesk
                     }
 
                     // Action row: inset rounded hover pill
-                    bool isHovered = i == _hoverIndex && item.CanClick;
+                    bool isHovered = (i == _hoverIndex && item.CanClick) ||
+                        (item == _pluginEntry && PluginMenu != null);
                     if (isHovered)
                     {
                         var pillRect = new RectangleF(r.X + S(3), r.Y + S(1), r.Width - S(6), r.Height - S(2));
@@ -500,7 +640,15 @@ namespace DshWebDesk
                         DrawMenuIcon(g, item.IconKind, r.X + iconCenterX, cy, iconColor);
 
                     int rightReserve = 0;
-                    if (item.Plugin != null)
+                    if (item == _pluginEntry)
+                    {
+                        rightReserve = S(14);
+                        float x = r.Right - padX - S(5), dx = (_opensLeft ? -1 : 1) * 1.7f * _dpi;
+                        using (var pen = new Pen(iconColor, Math.Max(1.1f, 1.25f * _dpi)))
+                            g.DrawLines(pen, new[] { new PointF(x - dx, cy - 3.5f * _dpi),
+                                new PointF(x + dx, cy), new PointF(x - dx, cy + 3.5f * _dpi) });
+                    }
+                    else if (item.Plugin != null)
                     {
                         rightReserve = S(54);
                         if (item.Plugin.Busy || !item.Plugin.Enabled.HasValue)
@@ -559,7 +707,17 @@ namespace DshWebDesk
                 pen.EndCap = LineCap.Round;
                 pen.LineJoin = LineJoin.Round;
 
-                if (kind == "gear")
+                if (kind == "plugins")
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float x = cx + (i % 2 == 0 ? -5.3f : 1.1f) * u;
+                        float y = cy + (i < 2 ? -5.3f : 1.1f) * u;
+                        using (var box = NativeUi.CreateRoundedRectPath(new RectangleF(x, y, 4.2f * u, 4.2f * u), u))
+                            g.DrawPath(pen, box);
+                    }
+                }
+                else if (kind == "gear")
                 {
                     var points = new PointF[32];
                     for (int p = 0; p < points.Length; p++)

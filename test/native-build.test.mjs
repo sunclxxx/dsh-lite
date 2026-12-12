@@ -162,6 +162,8 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
       });
 
       for (const fileName of [
+        "preview_plugins_dark.png",
+        "preview_plugins_light.png",
         "preview_idle_dark.png",
         "preview_idle_light.png",
         "preview_menu_dark.png",

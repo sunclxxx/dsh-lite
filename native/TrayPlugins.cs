@@ -36,9 +36,12 @@ namespace DshWebDesk
                 TrayPluginRow row;
                 if (!_pluginRows.TryGetValue(id, out row)) _pluginRows[id] = row = new TrayPluginRow(id);
                 rows.Add(row);
-                if (!row.Busy) QueryPlugin(row, null);
             }
-            _activePopup.SetPlugins(rows, ToggleTrayPlugin, OpenTraySettings);
+            _activePopup.SetPlugins(rows, ToggleTrayPlugin, OpenTraySettings, () =>
+            {
+                foreach (var row in rows)
+                    if (!row.Busy) QueryPlugin(row, null);
+            });
         }
 
         private void OpenTraySettings(string id)
@@ -62,7 +65,7 @@ namespace DshWebDesk
             var secret = _ipcSecret;
             row.Busy = true;
             row.Status = target.HasValue ? (target.Value ? "开启中" : "关闭中") : "读取中";
-            if (_activePopup != null) _activePopup.Invalidate();
+            if (_activePopup != null && _activePopup.PluginMenu != null) _activePopup.PluginMenu.Invalidate();
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 bool? actual = null;
@@ -102,11 +105,11 @@ namespace DshWebDesk
                     row.Enabled = actual;
                     row.Missing = missing;
                     row.Status = actual.HasValue ? "" : (missing ? "未加载" : "不可用");
-                    if (_activePopup != null && !_activePopup.IsDisposed) _activePopup.Invalidate();
+                    if (_activePopup != null && _activePopup.PluginMenu != null) _activePopup.PluginMenu.Invalidate();
                     if (target.HasValue && actual != target)
                     {
                         ShowLocalToast("warning", row.Name + "未确认切换", "请在插件设置中核对当前状态。");
-                        if (!missing && _activePopup != null) QueryPlugin(row, null);
+                        if (!missing && _activePopup != null && _activePopup.PluginMenu != null) QueryPlugin(row, null);
                     }
                 });
             });

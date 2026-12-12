@@ -57,9 +57,12 @@ WebDesk connects to a local loopback service running the plugin via a Windows na
 
 ### Tray shortcuts
 
-Right-click the tray icon and click the name or switch for **实时字幕** (`dsh-captions`) or **划词助手** (`dsh-select`). The menu stays open and switching does not load the main window. Use the gear on the right to open that plugin’s settings in DSH.
+Right-click the tray icon and hover over **插件** (Plugins) to open the side menu. Near the right edge of the screen it opens to the left. You can also click **插件** or select it with the arrow keys and press Enter. Press Esc to return.
 
-Under **Settings → DSH WebDesk → Tray shortcuts**, choose which of these two entries appear and which comes first. Hiding a shortcut leaves the plugin running if enabled. WebDesk reads their status when you open the menu and does not poll while it is closed. If a row shows **未加载**, check that the plugin is installed and loaded in the current DSH profile.
+- Click the name or switch for **实时字幕** (`dsh-captions`) or **划词助手** (`dsh-select`) to toggle it. Both menus stay open and the main window stays unloaded.
+- Click the gear to open that plugin’s settings in DSH.
+
+Under **Settings → DSH WebDesk → Tray shortcuts**, choose which entries appear and which comes first. Hiding both removes **插件** from the tray menu. Hiding a shortcut leaves the plugin’s state unchanged. WebDesk reads plugin state when the side menu opens. If a row shows **未加载**, check that the plugin is installed and loaded in the current DSH profile.
 
 ### Return to a session
 

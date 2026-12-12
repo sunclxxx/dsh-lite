@@ -21,9 +21,18 @@ namespace DshWebDesk
                 {
                     _activePopup = popup;
                     LoadTrayPlugins();
-                    var rows = items.Where(i => i.Plugin != null && !i.Gear).ToArray();
-                    if (rows.Length != 2 || popup.Width != 242 || popup.Height != 271)
-                        throw new Exception("unexpected idle layout");
+                    var entry = items.Single(i => i.IconKind == "plugins");
+                    if (items.Any(i => i.Plugin != null) || _pluginRows.Values.Any(r => r.Busy || r.Enabled.HasValue) ||
+                        popup.Width != 242 || popup.Height != 311)
+                        throw new Exception("plugin controls loaded before expansion");
+                    var move = typeof(WebDeskTrayPopup).GetMethod("OnMouseMove",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    move.Invoke(popup, new object[] { new MouseEventArgs(MouseButtons.None, 0, 10, entry.Bounds.Top + 8, 0) });
+                    for (int i = 0; i < 40 && popup.PluginMenu == null; i++) await Task.Delay(50);
+                    var menu = popup.PluginMenu;
+                    if (menu == null) throw new Exception("hover did not expand");
+                    var rows = menu.Items.Where(i => i.Plugin != null && !i.Gear).ToArray();
+                    if (rows.Length != 2) throw new Exception("missing shortcut");
                     var mouse = typeof(WebDeskTrayPopup).GetMethod("OnMouseClick",
                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                     for (int step = 0; step < 3; step++)
@@ -36,11 +45,11 @@ namespace DshWebDesk
                                 throw new Exception(row.Plugin.Id + " step " + step + " " + row.Plugin.Status);
                             if (step == 2) continue;
                             var click = new MouseEventArgs(MouseButtons.Left, 1, row.Bounds.Right - 15, row.Bounds.Top + 10, 0);
-                            mouse.Invoke(popup, new object[] { click });
+                            mouse.Invoke(menu, new object[] { click });
                             if (row.CanClick || !row.Plugin.Busy) throw new Exception("not locked during switch");
-                            mouse.Invoke(popup, new object[] { click });
+                            mouse.Invoke(menu, new object[] { click });
                         }
-                        if (_mainWindow != null || _activePopup != popup || popup.IsDisposed)
+                        if (_mainWindow != null || _activePopup != popup || popup.IsDisposed || popup.PluginMenu != menu || menu.IsDisposed)
                             throw new Exception("unexpected window change");
                     }
                     WriteLog("[PROBE] tray plugins OK");
