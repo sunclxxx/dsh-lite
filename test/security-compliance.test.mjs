@@ -143,6 +143,14 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
     assert.equal((await send({ id }, { "x-dsh-webdesk-secret": "wrong" })).status, 403);
     for (const body of [{}, { id: "other" }, { id, enabled: 1 }, { id, enabled: null }, { id, url: "/" }])
       assert.equal((await send(body, headers)).status, 400);
+    assert.equal((await send({ id }, headers)).status, 400);
+    const pin = { page: "section:" + id, label: "Sample" };
+    const post = body => api.invokeRaw("POST", "/settings", JSON.stringify(body));
+    await post({ trayPlugins: [pin, id] });
+    assert.equal((await send({ id, enabled: false }, headers)).status, 400);
+    await post({ allowTraySwitches: true });
+    assert.equal((await send({ id, enabled: true }, headers)).status, 400);
+    await post({ trayPlugins: [id] });
     assert.equal((await send({ id }, headers)).status, 200);
     const config = await api.invokeRaw("POST", "/settings", JSON.stringify({ trayPlugins: ["fixture-a"] }));
     assert.equal(config.status, 200);

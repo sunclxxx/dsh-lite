@@ -57,27 +57,24 @@ WebDesk connects to a local loopback service running the plugin via a Windows na
 
 ### Tray shortcuts
 
-Right-click the tray icon and hover over **插件** (Plugins) to open the side menu. Near the right edge of the screen it opens to the left. You can also click **插件** or select it with the arrow keys and press Enter. Press Esc to return.
+The tray starts with no pinned items and hides the **插件** (Plugins) menu. WebDesk requires no other plugin. Upgrades keep manually pinned pages and discard legacy default switches.
 
-- Loaded plugins may offer quick switches. Click a name or switch to toggle it. Both menus stay open and the main window stays unloaded. WebDesk also works on its own.
-- Click the gear to open the plugin’s original settings page in a separate window. The main workspace stays as it was, and the DSH settings panel stays closed. Each plugin controls how changes are saved and applied. Save pending edits before switching to another plugin.
-- Use **Settings → DSH WebDesk → Tray shortcuts → Pin a plugin page** to add other plugins. Click the name or gear to open a pinned page. Plugins without a registered switch have settings shortcuts only. The side menu shows up to eight shortcuts per page.
+1. Open **Settings → DSH WebDesk → Tray shortcuts → Choose a page**. Only this action looks up DSH settings sections (`settings.section`) and tabs (`settings.plugins.tab`) for the picker.
+2. Choose a page to save its ID and label. Right-click the tray, hover over **插件**, then click the page name or gear. The original page opens in its own window. Your workspace stays in place and the DSH settings panel stays closed.
+3. Choose the first shortcut or unpin pages under **Tray shortcuts**. Removing all shortcuts hides the menu. Each page holds up to eight shortcuts.
 
-Starting in 2.3.0, WebDesk discovers optional switches through the host's `desktop/tray-controls` event. A provider registers a unique ID, localized names, optional icon strokes, and functions to read and set one boolean. WebDesk keeps no built-in plugin list and reads no other plugin's configuration or HTTP endpoints. The default follows registered switches. Explicitly unpinning all items keeps the list empty.
+The settings window loads WebView2 on demand and releases its control on close. Save changes before switching pages. Generated forms, pages that need the parent settings panel and sections with child slots may be unavailable.
 
-WebDesk discovers standalone sections (`settings.section`) and plugin tabs (`settings.plugins.tab`) registered in the active profile. Generated forms, pages that need the parent settings panel and sections with child slots may be unavailable. A missing or incompatible page displays a message. The window loads WebView2 and the DSH client runtime on demand and releases its WebView2 control on close.
-
-Choose the first shortcut or unpin pages under **Tray shortcuts**. Hiding a shortcut leaves the plugin’s state unchanged. Hiding all shortcuts removes **插件** from the tray menu. WebDesk reads switch state when the side menu opens. If a row shows **未加载**, check that the plugin is enabled in the current DSH profile.
+**Allow optional tray switches** defaults to off. Discovery requires explicit permission, then each switch must be selected individually. A pinned page never grants control of a switch with the same ID. Turning the option off unpins switches, keeps pages and leaves external state unchanged.
 
 ### Return to a session
 
 Right-click the tray icon to see approvals, plan reviews and questions ahead of running tasks. The list shows four rows per page, up to 100 rows, even when notifications are muted. Click a row or the body of a Windows notification to open its session. Jobs without a session show status only. Navigation never approves a request.
 
-### On-demand startup and crash recovery
+### Backend ownership and crash recovery
 
-Version 2.2.0 adds two options under the tray settings. Both are enabled by default.
+WebDesk starts DSH with the selected profile and the user's launch options. DSH and each plugin manage their own startup and resource use. WebDesk adds no launch patches.
 
-- **Start Windows MCP on demand** applies to a tray-managed backend with a standard installer-generated local stdio bridge. Initial discovery briefly runs Windows MCP and saves the tool catalogue. A small relay then serves the catalogue until a tool is used. The server stays up after first use. Excluded tools stay excluded. Restart the managed service after changing this setting.
 - **Recover after a backend crash** applies once a tray-owned server has become ready. WebDesk retries after 2, 5 and 15 seconds, up to three attempts in five minutes. Use the tray to restart manually after that. Review interrupted work in the session. WebDesk never resubmits tool calls or approvals.
 
 Manual exit, a failed initial startup, normal shutdown and terminal-managed servers do not trigger recovery. The backend stays up when idle.

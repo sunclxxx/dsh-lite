@@ -71,6 +71,7 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     for (const id of ["fixture-a", "fixture-b"]) {
       let enabled = id === "fixture-b";
       ctx.on("desktop/tray-controls", register => {
+        if (!launchedByWebDesk) mark(${JSON.stringify(path.join(home, "unexpected-probe"))}, "detected");
         register({ id, zh: id, en: id, read: () => enabled, set: next => { enabled = next; } });
       }, { global: true });
     }
@@ -157,6 +158,8 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     await until(() => fs.existsSync(readySessions), "No session creation callbacks");
     assert.equal(fs.readFileSync(readySessions, "utf8"), "ready");
     await measure(address);
+    assert.equal(fs.existsSync(path.join(home, "unexpected-probe")), false, "Default profile contacted a switch provider");
+    t.diagnostic("Default profile did not discover any controls or activate plugin switches");
     assert.equal((await state()).attached, false);
     const bytes = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       "(Get-Process -Id " + server.pid + ").PrivateMemorySize64"], { windowsHide: true, encoding: "utf8" });
@@ -165,7 +168,8 @@ export async function testServices(t, { root, home, exe, cli, measure }) {
     await new Promise((resolve, reject) => next.once("error", reject).listen(0, "127.0.0.1", resolve));
     const secondPort = next.address().port;
     await new Promise(resolve => next.close(resolve));
-    fs.writeFileSync(path.join(runtime, "settings.json"), JSON.stringify({ port: secondPort, silentStart: "always", notifyEnabled: false }));
+    fs.writeFileSync(path.join(runtime, "settings.json"), JSON.stringify({ port: secondPort, silentStart: "always",
+      notifyEnabled: false, allowTraySwitches: true, trayPlugins: ["fixture-a", "fixture-b"] }));
     const previous = log().length;
     tray = spawn(exe, ["--no-open"], opts);
     await until(() => /已就绪|ERROR/.test(log().slice(previous)), "WebDesk did not start its own backend");

@@ -83,7 +83,16 @@ namespace DshWebDesk
         private static async Task CheckTrayControls()
         {
             var config = new TraySettings();
+            Check(config.trayPlugins.Length == 0, "Automatic shortcuts on a clean profile");
             config.ApplyDictionary(new Dictionary<string, object> {
+                { "trayPlugins", new object[] { "fixture-a",
+                    new Dictionary<string, object> { { "id", "fixture-b" } },
+                    new Dictionary<string, object> { { "page", "section:fixture-b" }, { "label", "Pinned page" } } } }
+            });
+            Check(config.trayPlugins.SequenceEqual(new[] { "section:fixture-b" }) &&
+                config.TrayControlLabels.Count == 0, "Page became a switch without permission");
+            config.ApplyDictionary(new Dictionary<string, object> {
+                { "allowTraySwitches", true },
                 { "trayPlugins", new object[] {
                     new Dictionary<string, object> { { "id", "fixture-b" }, { "label", "Tool B" },
                         { "glyph", new object[] { new object[] { -3, -3, 3, 3 } } } },
@@ -246,32 +255,6 @@ namespace DshWebDesk
             Console.WriteLine("Verified tray plugin controls at 100%, 125%, 150% and 200%");
         }
 
-        private static void CheckOverlay(string home)
-        {
-            var runtime = Directory.CreateDirectory(Path.Combine(home, "dsh-webdesk")).FullName;
-            var profile = Directory.CreateDirectory(Path.Combine(home, "profiles", "web")).FullName;
-            var path = Path.Combine(profile, "cordis.patch.yml");
-            var tools = Directory.CreateDirectory(Path.Combine(home, "dsh-windows-mcp", "toolchain", "0.9.1")).FullName;
-            var exe = Path.Combine(tools, "windows-mcp.exe");
-            File.WriteAllText(exe, "");
-            File.WriteAllText(Path.Combine(runtime, "DshMcpRelay.exe"), "");
-            var row = "# >>> dsh-windows-mcp: fixture\n- id: windows-mcp-bridge\n  disabled: false\n  config:\n" +
-                "    serverName: windows\n    transport: stdio\n    command: '" + exe + "'\n" +
-                "    args: [ serve, --exclude-tools, \"App,FileSystem\" ]\n" +
-                "    env:\n      {\n        ANONYMIZED_TELEMETRY: \"false\"\n      }\n# <<< dsh-windows-mcp <<<\n";
-            File.WriteAllText(path, row);
-            var patch = File.ReadAllText(McpOverlay.Create(runtime, "web"));
-            Check(patch.Contains("DshMcpRelay.exe") && patch.Contains("App,FileSystem") &&
-                File.ReadAllText(path) == row, "Overlay mutated the profile or lost exclusions");
-            foreach (var other in new[] { row + row, row.Replace("disabled: false", "disabled: true"),
-                row.Replace("ANONYMIZED_TELEMETRY", "CUSTOM"), row.Replace("env:", "env: { custom: true }"),
-                row.Replace("args: [ serve", "args: [ custom"), row.Replace(">>> dsh-windows-mcp:", "user") })
-            {
-                File.WriteAllText(path, other);
-                Check(McpOverlay.Create(runtime, "web") == null, "Nonstandard config must stay untouched");
-            }
-        }
-
         private static async Task CheckPluginWindow(string dataDir, Uri service, string id, bool shared = false)
         {
             var iconPath = Environment.GetEnvironmentVariable("DSH_WEBDESK_PROBE_ICON");
@@ -303,7 +286,6 @@ namespace DshWebDesk
 
         private static async Task Exercise(string dataDir, Uri service, bool fixture)
         {
-            if (fixture) CheckOverlay(dataDir + ".overlay");
             var budget = new RestartBudget();
             var now = DateTime.UtcNow;
             Check(budget.NextDelay(now) == 2 && budget.NextDelay(now) == 5 &&

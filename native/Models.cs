@@ -22,7 +22,6 @@ namespace DshWebDesk
         public string silentStart = "startup"; // startup | always | off
         public bool releaseOnClose = true;
         public bool recoverBackend = true;
-        public bool lazyWindowsMcp = true;
         public string[] trayPlugins = new string[0];
         public readonly Dictionary<string, string> TrayPageLabels = new Dictionary<string, string>();
         public readonly Dictionary<string, string> TrayControlLabels = new Dictionary<string, string>();
@@ -230,6 +229,8 @@ namespace DshWebDesk
             if (dict.TryGetValue("trayPlugins", out v) && v is System.Collections.IList)
             {
                 var ids = new List<string>();
+                object permission;
+                bool allowSwitches = dict.TryGetValue("allowTraySwitches", out permission) && true.Equals(permission);
                 TrayPageLabels.Clear();
                 TrayControlLabels.Clear();
                 TrayGlyphs.Clear();
@@ -239,7 +240,7 @@ namespace DshWebDesk
                     object raw;
                     if (pin == null) continue;
                     bool page = pin.TryGetValue("page", out raw);
-                    if (!page && !pin.TryGetValue("id", out raw)) continue;
+                    if (!page && (!allowSwitches || !pin.TryGetValue("id", out raw))) continue;
                     string id = raw as string;
                     if (id == null || ids.Contains(id)) continue;
                     if (page)
@@ -259,7 +260,6 @@ namespace DshWebDesk
                 trayPlugins = ids.ToArray();
             }
             if (dict.TryGetValue("recoverBackend", out v) && v is bool) recoverBackend = (bool)v;
-            if (dict.TryGetValue("lazyWindowsMcp", out v) && v is bool) lazyWindowsMcp = (bool)v;
             if (dict.TryGetValue("releaseOnClose", out v) && v is bool) releaseOnClose = (bool)v;
             if (dict.TryGetValue("dshThemeMode", out v) && v is string)
             {

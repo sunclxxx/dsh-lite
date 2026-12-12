@@ -63,6 +63,7 @@ function loadClientModule({
   docLang = "zh-CN",
   themeSource = "system",
   darkAttr = "false",
+  withSwitches = false,
   failInitialState = false
 } = {}) {
   const code = fs.readFileSync(CLIENT_JS_PATH, "utf8");
@@ -72,12 +73,13 @@ function loadClientModule({
   let loadedModule = null;
   let shouldFailState = failInitialState;
   let mockSettings = {
+    allowTraySwitches: withSwitches,
+    trayPlugins: withSwitches ? ["fixture-a", "fixture-b"] : [],
     trayControls: [
       { id: "fixture-a", zh: "示例甲", en: "Tool A" },
       { id: "fixture-b", zh: "示例乙", en: "Tool B" },
       { id: "fixture-c", zh: "示例丙", en: "Tool C" }
     ],
-    trayPlugins: ["fixture-a", "fixture-b"],
     silentStart: "startup",
     releaseOnClose: true,
     notifyEnabled: true,
@@ -257,13 +259,41 @@ function loadClientModule({
 }
 
 describe("Client UI contract (lib/client.js)", () => {
+  it("does not discover pages on load or turn a manually chosen page into a switch", async () => {
+    const env = loadClientModule();
+    let lookupCount = 0, section;
+    env.loadedModule.apply({
+      slots: {
+        inject(_name, fn) { fn(); },
+        register(meta, component) { if (meta.name === "settings.section") section = component; },
+        entriesOfSlot(name) {
+          lookupCount++;
+          return name === "settings.section" ? [
+            { options: { id: "fixture-b", label: "Panel B" }, component: () => null }
+          ] : [];
+        }
+      }
+    });
+    const initial = await env.renderComponent(section);
+    assert.equal(lookupCount, 0);
+    assert.doesNotMatch(collectText(initial), /示例甲|示例乙/);
+    const [open] = findNodes(initial, n => n.type === "button" && collectText(n) === "选择设置页");
+    open.props.onClick();
+    const panel = await env.renderComponent(section, { reset: false });
+    const [picker] = findNodes(panel, n => n.props?.["aria-label"] === "添加插件设置页");
+    await picker.props.onChange({ target: { value: "section:fixture-b" } });
+    assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: [{ page: "section:fixture-b", label: "Panel B" }] });
+    assert.ok(env.fetchCalls.every(call => /^\/dsh-webdesk\/api\/(state|settings|theme)$/.test(call.url)));
+  });
+
   it("registers settings.section & icon, uses only .dsh-webdesk-* CSS, reacts to theme/change & locale/change, and preserves system mode", async () => {
-    const env = loadClientModule({ docLang: "zh-CN", themeSource: "system", darkAttr: "true" });
+    const env = loadClientModule({ docLang: "zh-CN", themeSource: "system", darkAttr: "true", withSwitches: true });
     const eventHandlers = new Map();
     const registeredSlots = [];
     let localeSnapshot = { active: "zh-CN" };
     let themeSnapshot = { preference: "system", active: { colorScheme: "dark" } };
 
+    let lookups = 0;
     const mockCtx = {
       inject(deps, cb) {
         if (deps.includes("theme")) cb({ theme: { getTheme: () => themeSnapshot } });
@@ -278,9 +308,10 @@ describe("Client UI contract (lib/client.js)", () => {
       },
       slots: {
         entriesOfSlot(name) {
+          lookups++;
           const page = (id, label, children) => ({ options: { id, label }, component: () => null, children });
           return name === "settings.section" ? [
-            page("fixture-b", "Tool B"), page("better-sidebar", () => "Better Sidebar"),
+            page("fixture-b", "Tool B"), page("fixture-panel", () => "Example panel"),
             page("dsh-webdesk", "WebDesk"), page("composite", "Composite", { child: {} })
           ] : [page("third-party", "Third-party tab"), page("all", "All plugins")];
         },
@@ -389,15 +420,18 @@ describe("Client UI contract (lib/client.js)", () => {
     assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["fixture-b"] });
     assert.equal(env.fetchCalls.at(-1).url, "/dsh-webdesk/api/settings");
 
+    assert.equal(lookups, 0, "page discovery must wait for a user action");
+    const [openPicker] = findNodes(reordered, n => n.type === "button" && collectText(n) === "选择设置页");
+    openPicker.props.onClick();
     const choose = async () => {
       const tree = await env.renderComponent(pageSlot.component, { reset: false });
       return findNodes(tree, n => n.props?.["aria-label"] === "添加插件设置页")[0];
     };
     const picker = await choose();
     assert.deepEqual(findNodes(picker, n => n.type === "option").map(o => o.props.value),
-      ["", "section:better-sidebar", "tab:third-party"]);
-    await picker.props.onChange({ target: { value: "section:better-sidebar" } });
-    const pin = { page: "section:better-sidebar", label: "Better Sidebar" };
+      ["", "section:fixture-panel", "tab:third-party"]);
+    await picker.props.onChange({ target: { value: "section:fixture-panel" } });
+    const pin = { page: "section:fixture-panel", label: "Example panel" };
     assert.deepEqual(env.fetchCalls.at(-1).body, { trayPlugins: ["fixture-b", pin] });
     const extra = await env.renderComponent(pageSlot.component, { reset: false });
     const [first] = findNodes(extra, n => n.props?.["aria-label"] === "排在首位");

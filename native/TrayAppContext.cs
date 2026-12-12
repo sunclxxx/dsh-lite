@@ -662,22 +662,6 @@ namespace DshWebDesk
             var extraArgs = string.IsNullOrWhiteSpace(_settings.extraArgs) ? "" : " " + _settings.extraArgs.Trim();
             var dshArgs = string.Format("--profile {0} --no-open --host {1} --port {2}{3}",
                 QuoteIfNeeded(profile), TraySettings.FormatHostForBindArg(host), port, extraArgs);
-            if (_settings.lazyWindowsMcp && extraArgs.IndexOf("--patch", StringComparison.OrdinalIgnoreCase) < 0)
-            {
-                try
-                {
-                    var overlay = McpOverlay.Create(_runtimeDir, profile);
-                    if (overlay != null)
-                    {
-                        dshArgs = "--patch " + QuoteIfNeeded(overlay) + " " + dshArgs;
-                        WriteLog("[INFO] Windows MCP 按需启动已配置。");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    WriteLog("[WARN] MCP 按需配置不可用，保留原有配置。" + ex.GetType().Name);
-                }
-            }
             var psi = BuildDshStartInfo(dshArgs);
             if (psi == null)
             {

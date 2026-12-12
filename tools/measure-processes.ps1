@@ -16,14 +16,11 @@ for ($i = 0; $i -lt $Samples; $i++) {
     $all = @(Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId,CreationDate,PrivatePageCount)
     $children = @{}
     foreach ($entry in $all) { $children[[int]$entry.ParentProcessId] += @($entry) }
-    $totals = [ordered]@{ Shell = 0L; Backend = 0L; WindowsMCP = 0L; McpRelay = 0L; Select = 0L; WebView2 = 0L; Other = 0L; Total = 0L }
+    $totals = [ordered]@{ Shell = 0L; Backend = 0L; WebView2 = 0L; Other = 0L; Total = 0L }
     $seen = [System.Collections.Generic.HashSet[int]]::new()
     function Measure-Branch($entry, [string] $group) {
         if (!$seen.Add($entry.ProcessId)) { return }
         if ($entry.ParentProcessId -eq $root.Id -and $entry.Name -eq 'node.exe') { $group = 'Backend' }
-        elseif ($entry.Name -eq 'DshMcpRelay.exe') { $group = 'McpRelay' }
-        elseif ($entry.Name -eq 'windows-mcp.exe') { $group = 'WindowsMCP' }
-        elseif ($entry.Name -eq 'DshSelect.exe') { $group = 'Select' }
         elseif ($entry.Name -eq 'msedgewebview2.exe') { $group = 'WebView2' }
         elseif ($group -in 'Shell','Backend') { $group = 'Other' }
         $bytes = [long]$entry.PrivatePageCount

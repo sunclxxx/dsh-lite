@@ -35,6 +35,8 @@ namespace DshWebDesk
         {
             if (_activePopup == null || _activePopup.IsDisposed) return;
             var rows = new List<TrayPluginRow>();
+            foreach (var id in new List<string>(_pluginRows.Keys))
+                if (!_settings.TrayControlLabels.ContainsKey(id)) _pluginRows.Remove(id);
             if (_isReady) foreach (var id in _settings.trayPlugins)
             {
                 string label;
@@ -101,7 +103,7 @@ namespace DshWebDesk
 
         private void QueryPlugin(TrayPluginRow row, bool? target)
         {
-            if (_serviceUri == null || !_serviceUri.IsLoopback || string.IsNullOrEmpty(_ipcSecret)) return;
+            if (!_settings.TrayControlLabels.ContainsKey(row.Id) || _serviceUri == null || !_serviceUri.IsLoopback || string.IsNullOrEmpty(_ipcSecret)) return;
             var endpoint = new Uri(_serviceUri, "/dsh-webdesk/api/tray-plugin");
             var generation = _dshGeneration;
             var secret = _ipcSecret;

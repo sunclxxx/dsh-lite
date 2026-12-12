@@ -285,14 +285,12 @@ describe("Settings sanitization & atomic persistence", () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(tmpHome, "dsh-desk", "settings.json"))).port, 4432);
   });
 
-  it("persists recovery and on-demand overrides independently and rejects invalid values", () => {
-    assert.equal(loadSettings().lazyWindowsMcp, true);
+  it("keeps backend recovery independent and ignores unrelated startup options", () => {
     assert.equal(loadSettings().recoverBackend, true);
-    saveSettings({ lazyWindowsMcp: false });
-    assert.equal(loadSettings().recoverBackend, true);
-    saveSettings({ recoverBackend: false, lazyWindowsMcp: "true" });
-    assert.equal(loadSettings().lazyWindowsMcp, false);
+    saveSettings({ recoverBackend: false, externalStartup: true });
+    saveSettings({ recoverBackend: "true" });
     assert.equal(loadSettings().recoverBackend, false);
+    assert.equal(Object.hasOwn(loadSettings(), "externalStartup"), false);
   });
 
   it("saves settings atomically without leaving temporary files behind", () => {

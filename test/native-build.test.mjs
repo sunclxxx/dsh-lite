@@ -178,16 +178,6 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
         assert.deepEqual(buf.subarray(0, 8), PNG_SIGNATURE, `Invalid PNG header for ${fileName}`);
       }
 
-      const relay = path.join(tmpDir, "DshMcpRelay.exe");
-      execFileSync(cscPath, ["/nologo", "/target:exe", "/platform:x64", "/optimize+", "/warn:4", "/warnaserror",
-        "/win32icon:" + icon, "/r:System.Web.Extensions.dll", "/out:" + relay, path.join(NATIVE_DIR, "relay", "McpRelay.cs")], { windowsHide: true });
-      if (process.env.DSH_WEBDESK_TEST_MCP) {
-        await t.test("discovers, releases and lazily reuses Windows MCP", async t => {
-          const { exerciseRelay } = await import("./mcp-relay.mjs");
-          await exerciseRelay(relay,process.env.DSH_WEBDESK_TEST_MCP,message => t.diagnostic(message));
-        });
-      }
-
       const probeExe = path.join(tmpDir, "WindowProbe.exe");
       const probeArgs = cscArgs.filter(arg => !arg.startsWith("/out:"));
       execFileSync(cscPath, ["/main:DshWebDesk.NativeWindowProbe", "/out:" + probeExe, ...probeArgs,
