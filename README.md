@@ -1,116 +1,71 @@
-# dsh-lite
+# DSH Desk
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](./LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-111114.svg)](#环境要求)
-[![DSH Plugin](https://img.shields.io/badge/DeepSeek%20Harness-Plugin-111114.svg)](#安装方式)
+[English](./README.en.md) · [内存实测与设计说明](./docs/desktop-review.md) · [MIT](./LICENSE)
 
-[English](./README.en.md)
+**给 DeepSeek Harness 的 dsh-web 加一个 Windows 桌面窗口。** 从开始菜单启动时，Desk 会在后台运行 dsh，平时只显示窗口和托盘图标。点击右上角的 × 可以释放网页占用的内存，后台任务和审批通知继续工作。
 
-**面向 DeepSeek Harness (`dsh`) 的超轻量 Windows WebView2 托盘外壳 + 原生通知快捷审批插件。**
+## 安装与升级
 
-用系统原生 WebView2 外壳替代重型 Electron 桌面端，支持**关闭窗口立即释放全部前端内存（省约 320–370 MB）**，后台任务持续运行；并在**需要权限审批、计划评审、Agent 提问或任务完成**时调用 **Windows 10/11 原生系统通知**，**直接在系统通知中预览待执行命令/文件内容并点击「允许 / 拒绝」**，全程无需唤醒窗口。
+需要 Windows 10 或 11 x64、WebView2 Runtime、系统 64 位 .NET Framework 编译器、Node.js 20 或更高版本，以及全局安装的 `@deepseek-ai/dsh`。首次构建会校验本机的 WebView2 SDK 文件，缺失或不匹配时从 NuGet 下载指定版本。
 
----
+安装地址沿用原来的 GitHub 仓库。新包名和命令是 `dsh-desk`。
 
-## 核心特性
-
-- **极简原生外框 + 原汁原味 `dsh web`**：逐像素定制「瘦身版」像素风小鲸鱼多尺寸图标（带像素风圆角边框，呼应 Lite 轻量化定位）；仅在外层包裹 Win11 原生细外框与 32px 纯原生无缝顶栏（无横向分界线、左上角同步保留自适应深浅色的瘦身像素风透明 Logo、无标题文字、右上角原生 `─ □/❐ ×`），支持整栏拖拽、双击最大化、顶边缩放与右键系统菜单，窗口化/最大化零跳变且还原零漂移。**WebView2 内部零 CSS/DOM 注入，100% 保持原始 `dsh web` 界面**（并关闭 `IsWebMessageEnabled` 进一步精简开销）；紧凑圆角托盘弹窗与设置页**自动跟随 DSH 通用外观（深色 / 浅色 / 跟随系统）与界面语言实时切换**，运行日志直连 Windows 自带终端（`wt.exe` / `powershell.exe`）。
-- **Windows 原生通知 + 快捷审批（允许 / 拒绝）**：
-  - 使用 Windows 原生 `ToastNotification` + COM `INotificationActivationCallback` 接入系统通知中心与专注助手，自动提取并脱敏待执行命令、文件路径或计划摘要；
-  - 可直接在系统通知上点击 **「允许」** 或 **「拒绝」**，通过本地一次性随机密钥通道毫秒级回传给 `dsh` 内核继续执行，**完全不需要拉起 WebView2**；
-  - 双向同步：在系统通知审批后自动消掉 Web 端挂起卡片；切到主窗口处理后系统通知也会自动撤回。
-- **灵活的启动策略与 16:9 窗口化默认比例**：将 **「开机自启」** 与 **「静默启动」** 独立配置；静默启动支持按场景选择 **「仅开机时（默认）/ 任何时候 / 关闭」**（开机自启快捷方式通过 `--startup` 动态读取当前配置，无需重建快捷方式）。首次启动默认以居中的 **16:9 窗口化长方形**（100% DPI 下可见区域 `1280×720`，小屏与高 DPI 下按比例自适应并保留留白）呈现。
-- **关窗立即释放前端内存**：点击右上角 `×` 自动保存窗口位置、当前会话 URL 与未发送草稿，并立即销毁 WebView2 进程（后台挂机占用基本等同纯终端版）；双击托盘图标恢复现场。
-- **所有设置收归 DSH 原生设置页**：在 DSH 的 **「设置 → 托盘与提醒」** 中统一管理内存释放、各类提醒开关、提示音、前台免打扰、开机自启、分场景静默启动、开始菜单/桌面快捷方式及一键预览交互审批弹窗。
-- **极简托盘菜单**：右键托盘仅保留高频项（状态圆点、打开窗口、休眠界面、运行日志、重启服务、退出），并通过 Win32 Job Object 确保退出无残留进程。
-- **零外部构建依赖**：仓库不含大型二进制文件；首次启动或创建快捷方式时自动调用 Windows 自带 64 位 `.NET csc.exe` 以 `/warn:4 /warnaserror` 编译原生托盘程序到 `~/.dsh/dsh-lite/DshLite.exe`。
-
----
-
-## 环境要求
-
-- **Windows 10 / 11 (x64)**（内置或自动获取 WebView2 Runtime，系统自带 .NET Framework 4.x）
-- **Node.js** `>= 20`
-- 已全局安装官方 CLI：`npm install -g @deepseek-ai/dsh@latest`
-
----
-
-## 安装方式
-
-与 `dsh-tui` 一致，一行命令安装并自动挂载：
-
-```bash
+```powershell
 dsh plugin --profile web add github:sunclxxx/dsh-lite
 ```
 
-### 启用托盘版与快捷方式
+**从 1.x 升级** 时，请等任务完成，退出旧托盘和旧版 Web 服务，再依次运行下列命令。同一 profile 只需要一份插件。
 
-**方式 A（图形化）：**
-1. 运行一次 `dsh web`，打开 **设置 → 托盘与提醒**；
-2. 开启 **「开始菜单快捷方式」** 与 **「开机自启」**，并按需选择 **「静默启动」** 场景（`仅开机时` / `任何时候` / `关闭`）；
-3. 之后直接从开始菜单打开 **DeepSeek Harness**，无需再敲命令。
-
-**方式 B（命令行）：**
-```bash
-npx dsh-lite install-shortcuts
-npx dsh-lite
+```powershell
+dsh plugin --profile web remove dsh-lite
+dsh plugin --profile web add github:sunclxxx/dsh-lite
 ```
 
----
+旧设置和自定义图标会在首次构建时沿用，已有新版设置优先。默认 web 配置可沿用原 WebView2 数据目录。旧版的多个 profile 可能共用浏览器数据，升级前请保存自定义 profile 的重要草稿。
 
-## CLI 命令
+## 日常使用
 
-```bash
-dsh-lite [start] [options]   # 按需编译并启动托盘外壳
-dsh-lite build               # 编译或重建 ~/.dsh/dsh-lite/DshLite.exe
-dsh-lite install-shortcuts   # 创建开始菜单与 Windows 开机自启快捷方式
-dsh-lite remove-shortcuts    # 移除开始菜单、开机自启与桌面快捷方式
-dsh-lite status              # 以 JSON 输出运行时、快捷方式与配置状态
-dsh-lite stop                # 优雅停止正在运行的托盘外壳
+1. 运行一次 `dsh web`，打开 **设置 → 托盘与提醒**，开启 **开始菜单快捷方式**。如需登录 Windows 后自动驻留，再开启 **开机自启**。
+2. 需要完全隐藏终端时，在当前工作结束后退出这次手动启动的 dsh，然后从开始菜单打开 **DSH Desk**。启动失败时可从托盘查看日志。只有手动选择 **运行日志** 时才打开日志终端。
+3. 正在使用本机 `dsh web` 时，可以点 **用 DSH Desk 打开**。窗口复用当前服务，不会为这个操作另开后端。原终端负责服务的生命周期，请保持它运行。可以关闭原浏览器标签页，切换前请先保存尚未提交的输入。
+
+| 使用场景 | 推荐操作 | 后台行为 |
+| --- | --- | --- |
+| 打开窗口 | 双击托盘图标，或再次点击开始菜单入口 | 唤醒现有实例 |
+| 尽量少占内存 | 保持 **关窗时释放前端** 开启，使用完点 × | 释放 WebView2，保留服务和通知 |
+| 频繁切回 | 关闭 **关窗时释放前端** | 隐藏窗口并尝试暂停网页，恢复更快，浏览器进程仍可能驻留 |
+| 临时回收内存 | 托盘 → **休眠界面** | 即使平时选择了保留窗口，也可以立即释放 |
+| 网页卡住 | 托盘 → **重新加载界面** | 仅重建窗口，保留后台任务 |
+| 发现审批或提问 | 在支持操作的通知中选择允许或拒绝，或打开窗口查看 | 收到匹配回执才确认，结果不明时提示回到会话核对 |
+| 停止使用 | 托盘 → **退出** 或 **断开并退出托盘** | 只停止 Desk 启动的后端，终端启动的服务继续运行 |
+
+静默启动支持仅开机时、任何时候、关闭三种模式。选择 **任何时候** 后，首次启动只出现托盘图标。原生菜单使用中文，设置页与部分通知跟随 DSH 的语言和主题。外部网页链接由默认浏览器打开。
+
+### 复用服务的范围
+
+Desk 通过本机命名管道接入已加载本插件的回环地址服务。从开始菜单启动时匹配同一个 `DSH_HOME`、profile 和设定端口。端口不同请在对应网页点 **用 DSH Desk 打开**。同一个 profile 已有托盘实例时会唤醒该实例，无法确认连接时设置页会提示核对端口。其他程序占用端口时，独立启动可改用可用端口。
+
+网页存储由 dsh-web 和浏览器管理。外部浏览器和 WebView2 各有独立的本地存储。换端口、切换 profile 或清理站点数据可能改变草稿的可见范围。
+
+## 命令行
+
+可在源码目录直接运行，也可以在安装后的 web profile 目录使用 `.\node_modules\.bin\dsh-desk.cmd`。以下命令从源码目录执行。
+
+```powershell
+node bin/dsh-desk.js build
+node bin/dsh-desk.js install-shortcuts
+node bin/dsh-desk.js --no-open
+node bin/dsh-desk.js status
+node bin/dsh-desk.js release
+node bin/dsh-desk.js stop
 ```
 
-常用参数：
-- `--no-open`, `--silent`：强制静默驻留系统托盘（不打开 WebView2 窗口）
-- `--startup`：标记为 Windows 开机自启启动（按 `silentStart` 场景策略决定是否静默）
-- `--profile <name>`：指定并保存 DSH profile（仅允许字母、数字、`.`、`_`、`-`）
-- `--desktop`：配合 `install-shortcuts` 一并创建桌面快捷方式
-- `-h`, `--help`：查看帮助
+- `install-shortcuts` 创建开始菜单和登录自启入口，加 `--desktop` 同时创建桌面图标。升级时只替换指向本插件新旧程序的快捷方式。`remove-shortcuts` 移除这些入口。
+- `--profile <名称>` 仅指定本次启动或信号的目标，例如 `node bin/dsh-desk.js release --profile web`。
+- 从托盘重启或退出时，Desk 检测到正在运行的会话或待处理请求会先提示。`stop` 是直接停止指令，运行前请确认后台任务已经结束。
 
----
+## 数据与验证
 
-## 架构概览
-
-```text
-dsh-lite/
-├── bin/
-│   └── dsh-lite.js               # CLI 入口（start / build / shortcuts / status / stop）
-├── lib/
-│   ├── defaults.js               # 配置 schema、严格参数校验与原子化 JSON 持久化
-│   ├── index.js                  # DSH 宿主 Cordis 插件（事件拦截、脱敏预览、双语通知、CSRF 防护 HTTP API）
-│   ├── client.js                 # DSH 前端设置页插件（设计 Token、主题与语言实时同步）
-│   └── runtime-builder.js        # 像素风图标生成、WebView2 DLL 准备、64 位 csc.exe 编译与快捷方式管理
-└── native/                       # 模块化 C# 原生托盘外壳源码（namespace DshLite）
-    ├── Models.cs                 # 配置模型、通知/指令载荷与色板定义
-    ├── NativeUi.cs               # Win32/DWM P/Invoke、Per-Monitor V2 DPI、图标句柄与 ProcessJob
-    ├── LiteTrayPopup.cs          # 自绘紧凑托盘弹窗菜单
-    ├── NativeToastManager.cs     # Windows 10/11 原生 Toast 与 COM INotificationActivationCallback
-    ├── LiteTitleBar.cs           # 纯原生 32px 无缝顶栏（无底部分界线、自适应像素风 Logo、右上角三键）
-    ├── LiteSplashPanel.cs        # 轻量启动闪屏面板（局部刷新进度条，页面就绪后即销毁）
-    ├── MainWebWindow.cs          # 原生边框 WebView2 主窗口（零页面注入、草稿保存与内存释放管理）
-    ├── TrayAppContext.cs         # 托盘图标、dsh 子进程管理、stdout IPC 与本地状态协调
-    └── Program.cs                # 单实例互斥控制、CLI 启动分发与 --render-preview 预览模式
-```
-
----
-
-## 常用开发命令
-
-```bash
-npm test                                    # 运行自动化测试套件
-node bin/dsh-lite.js build                  # 编译 ~/.dsh/dsh-lite/DshLite.exe（/warn:4 /warnaserror）
-node bin/dsh-lite.js status                 # 查看运行状态、快捷方式与配置
-```
-
-## 许可证
-
-[MIT](./LICENSE)
+- 程序、设置和日志位于 `%USERPROFILE%\.dsh\dsh-desk\`，设置了 `DSH_HOME` 时使用该目录下的 `dsh-desk`。
+- 默认浏览器数据位于 `%LOCALAPPDATA%\DshDesk\WebView2\`。旧安装也可能沿用 `%LOCALAPPDATA%\DshLite\WebView2\`。该目录包含登录信息和本地存储，清理缓存时应保留这些数据。
+- 运行 `npm test` 验证配置、审批、快捷方式、原生编译和窗口生命周期。真实服务测试及内存口径见[测试记录](./docs/desktop-review.md)。避免公开含认证参数的启动地址、连接文件或未检查的日志。

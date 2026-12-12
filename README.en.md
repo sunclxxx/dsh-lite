@@ -1,103 +1,55 @@
-# dsh-lite
+# DSH Desk
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](./LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-111114.svg)](#requirements)
-[![DSH Plugin](https://img.shields.io/badge/DeepSeek%20Harness-Plugin-111114.svg)](#installation)
+[简体中文](./README.md) · [Measurements and design notes (Chinese)](./docs/desktop-review.md) · [MIT](./LICENSE)
 
-[中文文档](./README.md)
+Run DeepSeek Harness Web in a Windows desktop window. Launch from the Start menu to keep the terminal hidden. Closing the window releases WebView2 by default while dsh continues running tasks and sending notifications.
 
-**A lightweight Windows WebView2 tray shell & inline approval notification plugin for DeepSeek Harness (`dsh`).**
+## Installation and upgrade
 
-Replaces heavy Electron wrappers with a native Windows 10/11 WebView2 tray shell. Closing the window **immediately frees all WebView2 RAM (~320–370 MB)** while background tasks keep running, and delivers **native Windows 10/11 system notifications** where you can **preview pending commands/files/plans and click Allow or Reject directly without reopening the window**.
+Use Windows 10 or 11 x64, the WebView2 Runtime, the 64-bit .NET Framework compiler, Node.js 20 or later, and a global installation of `@deepseek-ai/dsh`. The first build verifies the WebView2 SDK files and downloads a pinned version from NuGet if needed.
 
----
+The repository retains its original URL. The package and CLI are now called `dsh-desk`.
 
-## Features
-
-- **Minimal Native Frame + Untouched `dsh web`**: Features bespoke hand-crafted slim ("Lite") pixel-art whale multi-size icons inside a stepped pixel-art rounded-square border; wraps the app in a native Win11 outer border and a dedicated 32px pure-native seamless top bar (no horizontal divider line, matching adaptive transparent slim pixel-art whale logo on the top-left with no title text, flush `─ □/❐ ×` on the top-right) with native Aero Snap drag, double-click maximize, top-edge resize, system menu, zero border jump, and `0px` restore drift. **Zero CSS or DOM injection inside WebView2 — the inner viewport stays 100% original `dsh web`** (with `IsWebMessageEnabled` disabled). Compact tray popover and native Windows Terminal (`wt.exe` / `powershell.exe`) log viewer **automatically mirror DSH General Appearance (Dark / Light / System) and locale**.
-- **Native Windows Notifications & Direct Allow / Reject**:
-  - Uses native Windows `ToastNotification` + COM `INotificationActivationCallback` with Action Center & Focus Assist support, extracting and secret-masking pending command, file path, or plan previews automatically;
-  - Click **Allow** or **Reject** directly on the native Windows toast (authenticated via a per-launch cryptographic IPC secret) to unblock the background agent in milliseconds with 0 MB UI overhead;
-  - Bidirectional sync clears pending gateway cards or retracts native Windows toasts whichever side you respond on.
-- **Decoupled Startup & 16:9 Default Window**: **Launch at login** and **Silent start** are configured independently; **Silent start** offers three scenarios — **On startup (default) / Always / Off** — via a segmented selector (the Windows Startup shortcut passes `--startup` so setting changes apply immediately without recreating shortcuts). Fresh launches open centered in a balanced **16:9 windowed landscape rectangle** (`1280×720` visible frame at 100% DPI, proportionally scaled with margins on smaller or high-DPI screens).
-- **Immediate Frontend Memory Release**: Clicking `×` saves window bounds, active session URL, and unsent draft, then destroys WebView2 processes immediately. Double-click the tray icon to restore.
-- **Unified DSH Settings Page**: Manage memory release, notification toggles, sound, mute-when-focused, Launch at login, scenario-based Silent start, Start Menu / Desktop shortcuts, and live interactive approval previews right inside **DSH Settings → DSH Lite**.
-- **Minimal Tray Menu**: Status indicator, Open Window, Hibernate UI, Logs, Restart Service, and Exit (Win32 Job Object guarantees zero orphan processes).
-- **Zero External Build Dependencies**: Ships no large binaries; compiles `native/*.cs` on demand using system 64-bit `.NET Framework 4.x csc.exe` (`/warn:4 /warnaserror`) to `~/.dsh/dsh-lite/DshLite.exe`.
-
----
-
-## Requirements
-
-- **Windows 10 / 11 (x64)** (with Edge WebView2 Runtime & built-in .NET Framework 4.x)
-- **Node.js** `>= 20`
-- Official CLI installed globally: `npm install -g @deepseek-ai/dsh@latest`
-
----
-
-## Installation
-
-```bash
+```powershell
 dsh plugin --profile web add github:sunclxxx/dsh-lite
 ```
 
-Open **Settings → DSH Lite** in DSH (or run `npx dsh-lite install-shortcuts`) to enable Start Menu & Windows Startup shortcuts, then pick your **Silent start** scenario (`On startup` / `Always` / `Off`).
+For a 1.x upgrade, finish pending tasks, quit the old tray and stop the old web service. Run `dsh plugin --profile web remove dsh-lite` before the installation command above. Keep only one version in each profile. Desk inherits the previous settings and custom icon if their new counterparts are absent. The default web profile can reuse the original browser folder. Save important drafts from custom profiles first, since the old release could share browser storage between profiles.
 
----
+## Using Desk
 
-## CLI Commands
+1. Run `dsh web` once. Under **Settings → DSH Desk**, enable **Start Menu Shortcut** and optionally **Launch at login**.
+2. To work without a terminal, finish pending tasks, stop this manual session and launch **DSH Desk** from the Start menu. The log terminal opens only on request.
+3. To keep using an active local server, choose **Open in DSH Desk** in the browser settings. The terminal still owns the service, so keep it running. Save unsent input before closing the browser tab. Browsers and WebView2 use separate local storage.
 
-```bash
-dsh-lite [start] [options]   # Build (if needed) and launch the tray shell
-dsh-lite build               # Build or rebuild ~/.dsh/dsh-lite/DshLite.exe
-dsh-lite install-shortcuts   # Create Start Menu & Windows Startup shortcuts
-dsh-lite remove-shortcuts    # Remove Start Menu, Startup, and Desktop shortcuts
-dsh-lite status              # Print runtime, shortcut, and settings status JSON
-dsh-lite stop                # Stop the running tray shell cleanly
+| Action | Result |
+| --- | --- |
+| Double-click the tray or launch Desk again | Restore the existing instance |
+| Close the window with **Release the WebView on close** enabled | Release browser processes and retain dsh |
+| Turn that option off | Hide the window and try to suspend the page for a quicker return |
+| Select **休眠界面** | Release the window immediately |
+| Select **重新加载界面** | Rebuild the window without restarting tasks |
+| Allow or reject a supported request in a notification | Wait for a matching acknowledgment. Check the conversation if the result is uncertain |
+| Select **退出** or **断开并退出托盘** | Stop only a backend started by Desk. A terminal-owned service stays online |
+
+Silent start can apply only at login, always, or never. In always-silent mode, double-click the tray icon after startup to show the window. The native menu is in Chinese. The settings page and some notifications follow the DSH language preference. External pages open in the default browser.
+
+Desk connects to a local loopback service running the plugin via a Windows named pipe. Start menu launches look for the configured port, profile and `DSH_HOME`. Use **Open in DSH Desk** from the relevant web session when the port differs. A tray already running for this profile will be activated. Check the port if Desk cannot confirm that the current session was attached. An independent launch can use another port when an unrelated program occupies the configured port.
+
+## CLI and data
+
+Run these commands in the source directory. For an installed profile, use `.\node_modules\.bin\dsh-desk.cmd` in the web profile directory.
+
+```powershell
+node bin/dsh-desk.js build
+node bin/dsh-desk.js install-shortcuts
+node bin/dsh-desk.js --no-open
+node bin/dsh-desk.js status
+node bin/dsh-desk.js release
+node bin/dsh-desk.js stop
 ```
 
-Options:
-- `--no-open`, `--silent` — Force silent start in system tray (zero WebView2 RAM)
-- `--startup` — Mark launch as Windows login startup (follows `silentStart` mode)
-- `--profile <name>` — Override & persist DSH profile (`[a-zA-Z0-9._-]+`)
-- `--desktop` — Also create Desktop shortcut with `install-shortcuts`
-- `-h`, `--help` — Show help
-
----
-
-## Architecture Overview
-
-```text
-dsh-lite/
-├── bin/
-│   └── dsh-lite.js               # CLI entry point (start / build / shortcuts / status / stop)
-├── lib/
-│   ├── defaults.js               # Settings schema, strict sanitization & atomic JSON persistence
-│   ├── index.js                  # Host Cordis plugin (approvals, secret-masked previews, i18n toasts, CSRF-hardened API)
-│   ├── client.js                 # DSH Web UI settings section (design tokens, live theme & locale sync)
-│   └── runtime-builder.js        # Pixel-art icon generator, WebView2 DLLs, 64-bit csc.exe build & shortcuts
-└── native/                       # Modular C# native tray shell (namespace DshLite)
-    ├── Models.cs                 # Settings, IPC/toast payloads & palette definitions
-    ├── NativeUi.cs               # Win32/DWM P/Invoke, Per-Monitor V2 DPI, icon handles & ProcessJob
-    ├── LiteTrayPopup.cs          # Self-drawn compact tray popup menu
-    ├── NativeToastManager.cs     # Windows 10/11 ToastNotification & COM INotificationActivationCallback
-    ├── LiteTitleBar.cs           # Pure native 32px seamless top bar (no divider line, adaptive pixel logo, caption buttons)
-    ├── LiteSplashPanel.cs        # Lightweight startup splash panel (disposed once WebView2 reveals)
-    ├── MainWebWindow.cs          # Native-framed WebView2 window (zero page injection, draft save & memory release)
-    ├── TrayAppContext.cs         # Tray icon, dsh child lifecycle, stdout IPC & local state coordinator
-    └── Program.cs                # Single-instance coordinator, CLI dispatch & --render-preview harness
-```
-
----
-
-## Development
-
-```bash
-npm test                                    # Run automated test suite
-node bin/dsh-lite.js build                  # Compile ~/.dsh/dsh-lite/DshLite.exe (/warn:4 /warnaserror)
-node bin/dsh-lite.js status                 # Inspect runtime, shortcuts & settings
-```
-
-## License
-
-[MIT](./LICENSE)
+- `install-shortcuts` creates the Start menu and login shortcuts. Add `--desktop` for a desktop shortcut. `remove-shortcuts` removes shortcuts targeting this plugin.
+- Use `--profile <name>` to target one launch or signal. Tray actions prompt before interrupting detected tasks. The `stop` command stops the managed service directly.
+- Find settings, logs, and the executable under `%USERPROFILE%\.dsh\dsh-desk\` or `%DSH_HOME%\dsh-desk\`. The default browser profile lives under `%LOCALAPPDATA%\DshDesk\WebView2\` or the legacy `DshLite\WebView2\`. It contains login state and local storage. Preserve this data when clearing caches.
+- Run `npm test` after building. Set `DSH_DESK_TEST_CLI` to the absolute path of the installed dsh `lib/bin.js` to include local service and real page tests. Keep launch URLs, bridge descriptors and private logs local.

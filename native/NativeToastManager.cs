@@ -10,7 +10,7 @@ using Microsoft.Win32;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
 
-namespace DshLite
+namespace DshDesk
 {
     [StructLayout(LayoutKind.Sequential)]
     public struct NOTIFICATION_USER_INPUT_DATA
@@ -91,9 +91,10 @@ namespace DshLite
     // Native Windows 10/11 Toast Notification Manager (Action Center + Native Allow/Reject Buttons + Bidirectional Dismiss)
     internal sealed class NativeWindowsToastManager : IDisposable
     {
-        public const string AppUserModelId = "DeepSeekHarness.Lite";
-        private static readonly Guid ActivatorClsid = new Guid("7E3E29F1-8F5D-4A28-9E15-9C6487D3A1B2");
-        private const string ToastGroup = "dsh-lite";
+        private readonly string AppUserModelId;
+        private readonly Guid ActivatorClsid;
+        private readonly string _profile;
+        private const string ToastGroup = "dsh-desk";
         private const int MaxHandledHistory = 256;
         private const int MaxActiveToasts = 128;
 
@@ -113,9 +114,7 @@ namespace DshLite
         private readonly Action<string, string, ToolTipIcon> _fallbackBalloon;
         private readonly object _lock = new object();
         private readonly Dictionary<string, ToastNotification> _activeByTag = new Dictionary<string, ToastNotification>();
-        private readonly Queue<string> _activeTagOrder = new Queue<string>();
-        private readonly Dictionary<string, string> _tagByRequestId = new Dictionary<string, string>();
-        private readonly Dictionary<string, string> _requestIdByTag = new Dictionary<string, string>();
+        private readonly LinkedList<string> _activeTagOrder = new LinkedList<string>();
         private readonly HashSet<string> _handledRequestIds = new HashSet<string>();
         private readonly Queue<string> _handledRequestOrder = new Queue<string>();
 
@@ -125,11 +124,16 @@ namespace DshLite
 
         public NativeWindowsToastManager(
             string runtimeDir,
+            string instanceKey,
+            string profile,
             Action<string> log,
             Action onOpenWindow,
             Action<string, string> onDecision,
             Action<string, string, ToolTipIcon> fallbackBalloon)
         {
+            _profile = profile;
+            AppUserModelId = "DeepSeekHarness.Desk" + (instanceKey == "web" ? "" : "." + instanceKey);
+            ActivatorClsid = instanceKey == "web" ? new Guid("D6F2D7A3-7203-44C2-A466-4203F6B54113") : new Guid(instanceKey);
             _appPngPath = Path.Combine(runtimeDir, "app-256.png");
             _log = log;
             _onOpenWindow = onOpenWindow;
@@ -150,7 +154,7 @@ namespace DshLite
                 {
                     if (key != null)
                     {
-                        key.SetValue("DisplayName", "DeepSeek Harness");
+                        key.SetValue("DisplayName", _profile == "web" ? "DSH Desk" : "DSH Desk · " + _profile);
                         key.SetValue("IconBackgroundColor", "0");
                         key.SetValue("CustomActivator", clsidBrace);
                         key.SetValue("ShowInSettings", 1, RegistryValueKind.DWord);
@@ -158,7 +162,7 @@ namespace DshLite
                     }
                 }
 
-                string exeCmd = "\"" + Application.ExecutablePath + "\" --toast-activated";
+                string exeCmd = "\"" + Application.ExecutablePath + "\" --toast-activated --profile " + _profile;
                 using (var clsidKey = Registry.CurrentUser.CreateSubKey(@"Software\Classes\CLSID\" + clsidBrace + @"\LocalServer32"))
                 {
                     if (clsidKey != null) clsidKey.SetValue("", exeCmd);
@@ -216,7 +220,7 @@ namespace DshLite
         public void ShowToast(TrayNotifyPayload payload, bool playSound, int durationSec = 8)
         {
             var kind = (payload.kind ?? "info").ToLowerInvariant();
-            string title = string.IsNullOrWhiteSpace(payload.title) ? "DeepSeek Harness" : payload.title.Trim();
+            string title = string.IsNullOrWhiteSpace(payload.title) ? "DSH Desk" : payload.title.Trim();
             string badge = (payload.badge ?? "").Trim();
             string headline = string.IsNullOrEmpty(badge) ? title : (title + " · " + badge);
             string body = string.IsNullOrWhiteSpace(payload.body) ? "点击查看详情" : payload.body.Trim();
@@ -226,6 +230,8 @@ namespace DshLite
             string allowLabel = string.IsNullOrWhiteSpace(payload.allowLabel) ? "允许" : payload.allowLabel.Trim();
             string rejectLabel = string.IsNullOrWhiteSpace(payload.rejectLabel) ? "拒绝" : payload.rejectLabel.Trim();
 
+            string tag = CompactTag(requestId, Interlocked.Increment(ref _seq));
+            ToastNotification toast = null;
             try
             {
                 string duration = (canDecide || payload.urgent || kind == "error") ? "long" : "short";
@@ -275,10 +281,7 @@ namespace DshLite
 
                 var doc = new XmlDocument();
                 doc.LoadXml(sb.ToString());
-                var toast = new ToastNotification(doc);
-
-                int seq = Interlocked.Increment(ref _seq);
-                string tag = CompactTag(requestId, seq);
+                toast = new ToastNotification(doc);
                 toast.Tag = tag;
                 toast.Group = ToastGroup;
 
@@ -301,43 +304,25 @@ namespace DshLite
                     }
                     finally
                     {
-                        CleanupTrackedToast(tag, requestId);
+                        CleanupTrackedToast(tag, toast);
                     }
                 };
-                toast.Dismissed += (s, a) => CleanupTrackedToast(tag, requestId);
+                toast.Dismissed += (s, a) => CleanupTrackedToast(tag, toast);
                 toast.Failed += (s, a) =>
                 {
-                    CleanupTrackedToast(tag, requestId);
+                    CleanupTrackedToast(tag, toast);
                     if (_log != null) _log("[WARN] Windows 原生通知显示失败: " + a.ErrorCode);
                 };
 
                 lock (_lock)
                 {
-                    if (!_activeByTag.ContainsKey(tag))
-                    {
-                        _activeTagOrder.Enqueue(tag);
-                    }
+                    _activeTagOrder.Remove(tag);
+                    _activeTagOrder.AddLast(tag);
                     _activeByTag[tag] = toast;
-                    if (!string.IsNullOrEmpty(requestId))
+                    if (_activeTagOrder.Count > MaxActiveToasts)
                     {
-                        _tagByRequestId[requestId] = tag;
-                        _requestIdByTag[tag] = requestId;
-                    }
-
-                    while (_activeByTag.Count > MaxActiveToasts && _activeTagOrder.Count > 0)
-                    {
-                        var oldTag = _activeTagOrder.Dequeue();
-                        _activeByTag.Remove(oldTag);
-                        string oldReqId;
-                        if (_requestIdByTag.TryGetValue(oldTag, out oldReqId))
-                        {
-                            _requestIdByTag.Remove(oldTag);
-                            string mappedTag;
-                            if (_tagByRequestId.TryGetValue(oldReqId, out mappedTag) && mappedTag == oldTag)
-                            {
-                                _tagByRequestId.Remove(oldReqId);
-                            }
-                        }
+                        _activeByTag.Remove(_activeTagOrder.First.Value);
+                        _activeTagOrder.RemoveFirst();
                     }
                 }
 
@@ -346,6 +331,7 @@ namespace DshLite
             }
             catch (Exception ex)
             {
+                CleanupTrackedToast(tag, toast);
                 if (_log != null) _log("[WARN] 原生通知回退至托盘气泡: " + ex.Message);
                 if (_fallbackBalloon != null)
                 {
@@ -393,7 +379,6 @@ namespace DshLite
                         _handledRequestIds.Remove(oldest);
                     }
                 }
-                DismissByRequestId(requestId);
                 if (_onDecision != null) _onDecision(requestId, action);
                 return;
             }
@@ -401,30 +386,26 @@ namespace DshLite
             if (_onOpenWindow != null) _onOpenWindow();
         }
 
-        private void CleanupTrackedToast(string tag, string requestId)
+        private void CleanupTrackedToast(string tag, ToastNotification toast)
         {
             lock (_lock)
             {
+                ToastNotification tracked;
+                if (!_activeByTag.TryGetValue(tag, out tracked) || !ReferenceEquals(tracked, toast)) return;
                 _activeByTag.Remove(tag);
-                _requestIdByTag.Remove(tag);
-                if (!string.IsNullOrEmpty(requestId)) _tagByRequestId.Remove(requestId);
+                _activeTagOrder.Remove(tag);
             }
         }
 
         public void DismissByRequestId(string requestId)
         {
             if (string.IsNullOrEmpty(requestId)) return;
-            string tag = null;
+            var tag = CompactTag(requestId, 0);
             lock (_lock)
             {
-                if (_tagByRequestId.TryGetValue(requestId, out tag))
-                {
-                    _tagByRequestId.Remove(requestId);
-                    _activeByTag.Remove(tag);
-                    _requestIdByTag.Remove(tag);
-                }
+                _activeByTag.Remove(tag);
+                _activeTagOrder.Remove(tag);
             }
-            if (string.IsNullOrEmpty(tag)) tag = CompactTag(requestId, 0);
             try { ToastNotificationManager.History.Remove(tag, ToastGroup, AppUserModelId); } catch { }
         }
 
@@ -434,8 +415,6 @@ namespace DshLite
             {
                 _activeByTag.Clear();
                 _activeTagOrder.Clear();
-                _tagByRequestId.Clear();
-                _requestIdByTag.Clear();
             }
             try { ToastNotificationManager.History.RemoveGroup(ToastGroup, AppUserModelId); } catch { }
         }

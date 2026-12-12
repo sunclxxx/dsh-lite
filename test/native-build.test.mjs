@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import http from "node:http";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import * as runtimeBuilder from "../lib/runtime-builder.js";
 
@@ -34,8 +36,45 @@ describe("Runtime builder exports & source fingerprint", () => {
   });
 });
 
-describe("Native C# zero-warning build & headless visual preview", { skip: process.platform !== "win32" }, () => {
-  it("compiles native/*.cs with 64-bit csc.exe /warn:4 /warnaserror and renders light/dark menu & splash PNGs", (t) => {
+describe("Windows shortcut ownership", { skip: process.platform !== "win32" }, () => {
+  it("recognizes legacy tray links and preserves links owned by another application", () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-links-"));
+    try {
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "$ProgressPreference = 'SilentlyContinue'",
+        ". $env:DSH_DESK_LINK_HELPER",
+        "$folder = $env:DSH_DESK_LINK_TEST",
+        "$exe = Join-Path $folder 'dsh-desk/DshDesk.exe'",
+        "$shell = New-Object -ComObject WScript.Shell",
+        "$other = Join-Path $folder 'DeepSeek Harness.lnk'",
+        "$link = $shell.CreateShortcut($other)",
+        "$link.TargetPath = $env:ComSpec",
+        "$link.Save()",
+        "$links = Get-DshDeskLinks $folder $exe $shell $true",
+        "if ($links.Owned.Count -or (Get-DshDeskWritableLink $links) -eq $other) { throw 'Foreign link was claimed' }",
+        "$legacy = Join-Path $folder 'DeepSeek Harness (托盘自启).lnk'",
+        "$link = $shell.CreateShortcut($legacy)",
+        "$link.TargetPath = Join-Path $folder 'dsh-lite/DshLite.exe'",
+        "$link.Save()",
+        "$links = Get-DshDeskLinks $folder $exe $shell $true",
+        "if ($links.Owned -notcontains $legacy -or (Get-DshDeskWritableLink $links) -ne (Join-Path $folder 'DSH Desk.lnk')) { throw 'Legacy link migration failed' }",
+        "Remove-DshDeskOwnedLinks $links $null",
+        "if ((Test-Path -LiteralPath $legacy) -or !(Test-Path -LiteralPath $other)) { throw 'Wrong link removed' }"
+      ].join("\n");
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+        env: { ...process.env, DSH_DESK_LINK_HELPER: path.join(REPO_ROOT, "lib", "shortcut-paths.ps1"), DSH_DESK_LINK_TEST: folder },
+        windowsHide: true, timeout: 15000
+      });
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Native C# build and Windows lifecycle", { skip: process.platform !== "win32" }, () => {
+  it("compiles native/*.cs with 64-bit csc.exe /warn:4 /warnaserror and renders light/dark menu & splash PNGs", async (t) => {
     const fw64 = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319";
     const cscPath = path.join(fw64, "csc.exe");
     const winMetaDir = "C:\\Windows\\System32\\WinMetadata";
@@ -57,16 +96,16 @@ describe("Native C# zero-warning build & headless visual preview", { skip: proce
     ];
     const missingDll = requiredDlls.find((dll) => !fs.existsSync(path.join(defaultRuntimeDir, dll)));
     if (missingDll) {
-      t.skip(`Missing ${missingDll} in ${defaultRuntimeDir} — run "node bin/dsh-lite.js build" first`);
+      t.skip(`Missing ${missingDll} in ${defaultRuntimeDir} — run "node bin/dsh-desk.js build" first`);
       return;
     }
 
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-lite-native-test-"));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-native-test-"));
     try {
-      const tmpExe = path.join(tmpDir, "DshLite.exe");
+      const tmpExe = path.join(tmpDir, "DshDesk.exe");
       const previewDir = path.join(tmpDir, "previews");
       const tmpDshHome = path.join(tmpDir, "dsh-home");
-      const tmpRuntimeDir = path.join(tmpDshHome, "dsh-lite");
+      const tmpRuntimeDir = path.join(tmpDshHome, "dsh-desk");
       fs.mkdirSync(tmpRuntimeDir, { recursive: true });
 
       for (const dll of requiredDlls) {
@@ -125,8 +164,51 @@ describe("Native C# zero-warning build & headless visual preview", { skip: proce
         assert.ok(buf.length > 500, `Preview PNG unexpectedly small (${buf.length} bytes): ${fileName}`);
         assert.deepEqual(buf.subarray(0, 8), PNG_SIGNATURE, `Invalid PNG header for ${fileName}`);
       }
+
+      const probeExe = path.join(tmpDir, "WindowProbe.exe");
+      const probeArgs = cscArgs.filter(arg => !arg.startsWith("/out:"));
+      execFileSync(cscPath, ["/main:DshDesk.NativeWindowProbe", "/out:" + probeExe, ...probeArgs,
+        path.join(__dirname, "NativeWindowProbe.cs")], { windowsHide: true, encoding: "utf8" });
+
+      const runProbe = async (url, dataFolder, extraArgs = []) => {
+        const { stdout } = await promisify(execFile)(probeExe, [path.join(tmpDir, dataFolder), ...extraArgs], {
+          env: { ...process.env, DSH_DESK_PROBE_URL: url }, windowsHide: true, timeout: 90000
+        });
+        t.diagnostic(stdout.trim());
+      };
+
+      if (process.env.DSH_DESK_TEST_CLI) {
+        await t.test("reuses a terminal server and stops only the backend it owns", async (t) => {
+          const { testServices } = await import("./real-service.mjs");
+          // Keep test COM registration out of the user's Windows profile.
+          const toastPath = path.join(NATIVE_DIR, "NativeToastManager.cs");
+          const stub = path.join(tmpDir, "TestToast.cs");
+          const source = fs.readFileSync(toastPath, "utf8");
+          assert.match(source, /InitializeRegistration\(\);/);
+          fs.writeFileSync(stub, source.replace("InitializeRegistration();", ""));
+          execFileSync(cscPath, cscArgs.map(a => a === toastPath ? stub : a), { windowsHide: true });
+          await testServices(t, { root: REPO_ROOT, home: tmpDshHome, exe: tmpExe,
+            cli: process.env.DSH_DESK_TEST_CLI,
+            measure: address => runProbe(address, "real-user-data", ["measure"]) });
+        });
+      }
+
+      await t.test("suspends a hidden WebView, restores the session and releases its process group twice", async (t) => {
+        const server = http.createServer((req, res) => {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end("<!doctype html><title>Session fixture</title><textarea></textarea>");
+        });
+        await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+        try {
+          await runProbe("http://127.0.0.1:" + server.address().port, "fixture-user-data");
+          if (process.env.DSH_DESK_MEASURE_URL)
+            await runProbe(process.env.DSH_DESK_MEASURE_URL, "measurement-user-data", ["measure"]);
+        } finally {
+          await new Promise(resolve => server.close(resolve));
+        }
+      });
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
     }
   });
 });

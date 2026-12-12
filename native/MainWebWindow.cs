@@ -4,14 +4,11 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace DshLite
+namespace DshDesk
 {
     internal sealed class MainWebWindow : Form
     {
@@ -46,45 +43,31 @@ namespace DshLite
         private readonly string _userDataDir;
         private readonly string _stateFilePath;
         private readonly string _iconFilePath;
-        private readonly string _localHost;
         private readonly Func<bool> _shouldReleaseOnClose;
         private readonly Func<bool> _isDarkMode;
         private readonly Action<string> _log;
-        private readonly Action<string, string, bool> _onClosedToTray;
-        private readonly Action _onAuthedNavigation;
 
-        private const long MaxWebViewCacheBytes = 36L * 1024 * 1024;
         private const int BackgroundLowMemoryDelayMs = 45000;
-        private const string LightweightBrowserArgs =
-            "--disk-cache-size=16777216 " +
-            "--media-cache-size=4194304 " +
-            "--renderer-process-limit=2 " +
-            "--disable-background-networking " +
-            "--disable-component-update " +
-            "--disable-domain-reliability " +
-            "--disable-sync " +
-            "--disable-breakpad " +
-            "--no-pings " +
-            "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,msEdgeSmartScreen,BackForwardCache";
+        // Disk-cache budgets. The runtime manages renderer count and security features.
+        private const string BrowserArgs = "--disk-cache-size=16777216 --media-cache-size=4194304";
 
         private System.Windows.Forms.Timer _revealFallbackTimer;
         private System.Windows.Forms.Timer _bgLowMemTimer;
-        private LiteTitleBar _titleBar;
+        private DeskTitleBar _titleBar;
         private WebView2 _webView;
-        private LiteSplashPanel _splash;
+        private DeskSplashPanel _splash;
         private bool _lowMemoryTargetActive;
         private IntPtr _hSmallIcon;
         private IntPtr _hBigIcon;
-        private int _closeToTrayGen;
         private bool _allowClose;
-        private bool _closingToTray;
         private bool _webViewReady;
         private bool _initStarted;
         private bool _isWindowActive = true;
         private bool _currentDark;
         private string _pendingUrl;
-        private string _pendingDraftToRestore;
-        private string _loadedUrl;
+        private Uri _serviceOrigin;
+        public string CurrentPageUrl { get; private set; }
+        public event Action BrowserFailed;
         private bool _wasMaximized;
         private Rectangle _savedNormalBounds;
         private Rectangle _lastNormalBounds;
@@ -96,24 +79,18 @@ namespace DshLite
             string iconFilePath,
             Image pixelAppPng,
             string userDataDir,
-            string localHost,
             Func<bool> shouldReleaseOnClose,
             Func<bool> isDarkMode,
             Action<string> log,
-            Action<string, string, bool> onClosedToTray,
-            Action onAuthedNavigation,
             bool ownsPixelPng = false,
             string initialSubtitle = null)
         {
             _iconFilePath = iconFilePath;
             _userDataDir = userDataDir;
             _stateFilePath = Path.Combine(userDataDir, "window-state.txt");
-            _localHost = localHost;
             _shouldReleaseOnClose = shouldReleaseOnClose;
             _isDarkMode = isDarkMode;
             _log = log;
-            _onClosedToTray = onClosedToTray;
-            _onAuthedNavigation = onAuthedNavigation;
 
             _currentDark = isDarkMode();
             var pal = new NeutralPalette(_currentDark);
@@ -143,7 +120,7 @@ namespace DshLite
             int defH = Math.Max(minH, Math.Min(outerDef.Height, maxAllowedH));
 
             AutoScaleMode = AutoScaleMode.None;
-            Text = "DeepSeek Harness";
+            Text = "DSH Desk";
             if (icon != null) Icon = icon;
             MinimumSize = new Size(minW, minH);
             WindowState = FormWindowState.Normal;
@@ -161,7 +138,7 @@ namespace DshLite
             var logoLight = !string.IsNullOrEmpty(logoDir) ? TryLoadBitmapUnlocked(Path.Combine(logoDir, "logo-light.png")) : null;
             var logoDark = !string.IsNullOrEmpty(logoDir) ? TryLoadBitmapUnlocked(Path.Combine(logoDir, "logo-dark.png")) : null;
 
-            _titleBar = new LiteTitleBar(
+            _titleBar = new DeskTitleBar(
                 _currentDark,
                 () => { WindowState = FormWindowState.Minimized; },
                 ToggleMaximizeState,
@@ -172,7 +149,7 @@ namespace DshLite
                 logoDark: logoDark,
                 ownsLogos: true);
 
-            _splash = new LiteSplashPanel(
+            _splash = new DeskSplashPanel(
                 icon,
                 pixelAppPng,
                 _currentDark,
@@ -237,12 +214,6 @@ namespace DshLite
             }
         }
 
-        public void CancelPendingCloseToTray()
-        {
-            Interlocked.Increment(ref _closeToTrayGen);
-            _closingToTray = false;
-        }
-
         private void ToggleMaximizeState()
         {
             WindowState = WindowState == FormWindowState.Maximized
@@ -284,6 +255,17 @@ namespace DshLite
             if (_titleBar != null && !_titleBar.IsDisposed) _titleBar.SetWindowActive(false);
         }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && _webViewReady && _splash == null && _webView != null && !_webView.IsDisposed)
+            {
+                _webView.Visible = true;
+                CancelBackgroundLowMemoryTimer();
+                SetWebViewMemoryTarget(false);
+            }
+        }
+
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
@@ -292,7 +274,6 @@ namespace DshLite
             {
                 CancelBackgroundLowMemoryTimer();
                 SetWebViewMemoryTarget(true);
-                NativeUi.TrimMemory();
             }
             else if (Visible && _isWindowActive)
             {
@@ -345,62 +326,6 @@ namespace DshLite
             }
         }
 
-        private static long MeasureDirBytesCapped(string dir, long cap)
-        {
-            if (!Directory.Exists(dir)) return 0;
-            long total = 0;
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                {
-                    try
-                    {
-                        total += new FileInfo(file).Length;
-                        if (total > cap) return total;
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-            return total;
-        }
-
-        private static void TryClearDirectoryFiles(string dir)
-        {
-            if (!Directory.Exists(dir)) return;
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                {
-                    try { File.Delete(file); } catch { }
-                }
-            }
-            catch { }
-        }
-
-        // Keep loopback WebView2 HTTP/JS disk cache bounded without touching cookies, localStorage, or login state
-        private static void PruneOversizedWebViewCache(string userDataDir)
-        {
-            try
-            {
-                var defaultDir = Path.Combine(userDataDir, "EBWebView", "Default");
-                if (!Directory.Exists(defaultDir)) return;
-                var httpCache = Path.Combine(defaultDir, "Cache", "Cache_Data");
-                var codeCache = Path.Combine(defaultDir, "Code Cache", "js");
-                long total = MeasureDirBytesCapped(httpCache, MaxWebViewCacheBytes);
-                if (total <= MaxWebViewCacheBytes)
-                {
-                    total += MeasureDirBytesCapped(codeCache, MaxWebViewCacheBytes - total);
-                }
-                if (total > MaxWebViewCacheBytes)
-                {
-                    TryClearDirectoryFiles(httpCache);
-                    TryClearDirectoryFiles(codeCache);
-                }
-            }
-            catch { }
-        }
-
         protected override void WndProc(ref Message m)
         {
             // Keep symmetrical 1px native Win11 rounded border in windowed mode and 0px flush in maximized mode (zero frame jump!)
@@ -435,7 +360,7 @@ namespace DshLite
             if (m.Msg == WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                if (m.Result == (IntPtr)1) // HTCLIENT (passed through via HTTRANSPARENT from LiteTitleBar / LiteSplashPanel)
+                if (m.Result == (IntPtr)1) // HTCLIENT (passed through via HTTRANSPARENT from DeskTitleBar / DeskSplashPanel)
                 {
                     long lp = m.LParam.ToInt64();
                     var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
@@ -525,7 +450,7 @@ namespace DshLite
                 _revealFallbackTimer.Dispose();
                 _revealFallbackTimer = null;
             }
-            if (_webView != null && !_webView.IsDisposed) _webView.Visible = true;
+            if (_webView != null && !_webView.IsDisposed) _webView.Visible = Visible;
             if (_splash != null)
             {
                 var sp = _splash;
@@ -541,8 +466,6 @@ namespace DshLite
                     }
                 }
                 catch { }
-                // Release splash GDI double-buffer backbuffer and one-time startup allocations
-                NativeUi.TrimMemory();
             }
         }
 
@@ -554,31 +477,30 @@ namespace DshLite
             _revealFallbackTimer.Start();
         }
 
-        public void NavigateTo(string url, bool forceReload, string draftToRestore)
+        public void SetStartupError(string message)
         {
-            if (string.IsNullOrEmpty(url)) return;
-            if (!string.IsNullOrEmpty(draftToRestore)) _pendingDraftToRestore = draftToRestore;
-            if (!forceReload && string.Equals(_loadedUrl, url, StringComparison.Ordinal)) return;
+            if (_splash == null || _splash.IsDisposed) return;
+            _splash.StopAnimation();
+            _splash.SetSubtitle(message);
+        }
 
+        public void NavigateTo(Uri service, string url)
+        {
+            if (!TraySettings.IsSameWebOrigin(service, url)) return;
+            _serviceOrigin = service;
             _pendingUrl = url;
-            if (_splash != null && !_splash.IsDisposed)
+            CurrentPageUrl = null;
+            if (_splash != null) _splash.SetSubtitle("正在加载界面...");
+            if (_webViewReady)
             {
-                _splash.SetSubtitle("正在加载界面...");
-            }
-            EnsureWebViewInitialized();
-
-            if (_webViewReady && _webView != null && _webView.CoreWebView2 != null)
-            {
-                _loadedUrl = url;
                 StartRevealFallback();
                 _webView.CoreWebView2.Navigate(url);
             }
+            else EnsureWebViewInitialized();
         }
 
         public void RestoreAndFocus()
         {
-            CancelPendingCloseToTray();
-            EnsureWebViewInitialized();
             if (!Visible) Show();
 
             if (WindowState == FormWindowState.Minimized)
@@ -588,6 +510,7 @@ namespace DshLite
 
             Activate();
             NativeUi.SetForegroundWindow(Handle);
+            if (_pendingUrl != null && !_webViewReady) EnsureWebViewInitialized();
         }
 
         private static Image TryLoadBitmapUnlocked(string path)
@@ -613,11 +536,7 @@ namespace DshLite
             try
             {
                 Directory.CreateDirectory(_userDataDir);
-                var dataDir = _userDataDir;
-                await Task.Run(() => PruneOversizedWebViewCache(dataDir));
-                if (IsDisposed || _webView == null || _webView.IsDisposed) return;
-
-                var envOptions = new CoreWebView2EnvironmentOptions(LightweightBrowserArgs)
+                var envOptions = new CoreWebView2EnvironmentOptions(BrowserArgs)
                 {
                     ExclusiveUserDataFolderAccess = true
                 };
@@ -643,66 +562,56 @@ namespace DshLite
                     if (!IsDisposed)
                     {
                         var title = core.DocumentTitle;
-                        Text = string.IsNullOrWhiteSpace(title) ? "DeepSeek Harness" : title;
+                        Text = string.IsNullOrWhiteSpace(title) ? "DSH Desk" : title;
                     }
                 };
 
-                core.NavigationCompleted += async (s, e) =>
+                core.NavigationStarting += (s, e) =>
                 {
-                    if (IsDisposed) return;
-                    RevealWebView();
-                    if (!e.IsSuccess) return;
-                    if (_onAuthedNavigation != null) _onAuthedNavigation();
-
-                    var draft = _pendingDraftToRestore;
-                    if (!string.IsNullOrEmpty(draft))
-                    {
-                        _pendingDraftToRestore = null;
-                        await TryRestoreDraftAsync(draft);
-                    }
+                    if (TraySettings.IsSameWebOrigin(_serviceOrigin, e.Uri)) return;
+                    e.Cancel = true;
+                    if (e.IsUserInitiated && !e.IsRedirected) OpenExternalLink(e.Uri);
                 };
-
+                core.SourceChanged += (s, e) =>
+                {
+                    if (!e.IsNewDocument && CurrentPageUrl != null && TraySettings.IsSameWebOrigin(_serviceOrigin, core.Source))
+                        CurrentPageUrl = core.Source;
+                };
+                core.NavigationCompleted += (s, e) =>
+                {
+                    if (IsDisposed || _allowClose) return;
+                    RevealWebView();
+                    if (e.IsSuccess && e.HttpStatusCode >= 200 && e.HttpStatusCode < 400 &&
+                        TraySettings.IsSameWebOrigin(_serviceOrigin, core.Source)) CurrentPageUrl = core.Source;
+                    if (!Visible) SuspendHiddenView();
+                };
+                core.ProcessFailed += (s, e) =>
+                {
+                    _log("[WARN] WebView2 进程异常: " + e.ProcessFailedKind);
+                    if (IsDisposed || _allowClose || !IsHandleCreated || BrowserFailed == null) return;
+                    if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
+                        e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+                        BeginInvoke(BrowserFailed); // Leave the WebView callback before disposing the control.
+                };
                 core.NewWindowRequested += (s, e) =>
                 {
-                    try
-                    {
-                        Uri targetUri;
-                        if (Uri.TryCreate(e.Uri, UriKind.Absolute, out targetUri))
-                        {
-                            var isLocal = TraySettings.IsLocalHost(targetUri.Host, _localHost);
-                            if (!isLocal && (targetUri.Scheme == Uri.UriSchemeHttp || targetUri.Scheme == Uri.UriSchemeHttps))
-                            {
-                                e.Handled = true;
-                                using (var p = Process.Start(new ProcessStartInfo { FileName = e.Uri, UseShellExecute = true })) { }
-                            }
-                        }
-                    }
-                    catch (Exception ex) { _log("[WARN] 打开外部链接失败: " + ex.Message); }
+                    e.Handled = true;
+                    if (TraySettings.IsSameWebOrigin(_serviceOrigin, e.Uri)) core.Navigate(e.Uri);
+                    else if (e.IsUserInitiated) OpenExternalLink(e.Uri);
                 };
-
                 core.PermissionRequested += (s, e) =>
                 {
-                    try
-                    {
-                        Uri originUri;
-                        if (Uri.TryCreate(e.Uri, UriKind.Absolute, out originUri) &&
-                            TraySettings.IsLocalHost(originUri.Host, _localHost))
-                        {
-                            if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead ||
-                                e.PermissionKind == CoreWebView2PermissionKind.Notifications)
-                            {
-                                e.State = CoreWebView2PermissionState.Allow;
-                            }
-                        }
-                    }
-                    catch { }
+                    if (!TraySettings.IsSameWebOrigin(_serviceOrigin, e.Uri))
+                        e.State = CoreWebView2PermissionState.Deny;
+                    else if (e.PermissionKind == CoreWebView2PermissionKind.Notifications ||
+                             (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead && e.IsUserInitiated))
+                        e.State = CoreWebView2PermissionState.Allow;
                 };
 
                 _webViewReady = true;
 
                 if (!string.IsNullOrEmpty(_pendingUrl))
                 {
-                    _loadedUrl = _pendingUrl;
                     StartRevealFallback();
                     core.Navigate(_pendingUrl);
                 }
@@ -710,7 +619,7 @@ namespace DshLite
             catch (Exception ex)
             {
                 _initStarted = false;
-                if (IsDisposed || _allowClose || _closingToTray) return;
+                if (IsDisposed || _allowClose) return;
                 _log("[ERROR] WebView2 初始化失败: " + ex.Message);
                 if (!IsDisposed && _splash != null)
                 {
@@ -720,137 +629,26 @@ namespace DshLite
             }
         }
 
-        private const string TryCaptureDraftScript = @"
-(() => {
-  var sels = [
-    { sel: 'textarea[data-composer]:not([readonly]):not([disabled])', ce: false },
-    { sel: '[contenteditable=""true""][data-composer]', ce: true },
-    { sel: 'form textarea:not([readonly]):not([disabled])', ce: false },
-    { sel: 'textarea:not([readonly]):not([disabled])', ce: false },
-    { sel: 'form [contenteditable=""true""]', ce: true },
-    { sel: '[contenteditable=""true""]', ce: true }
-  ];
-  for (var i = 0; i < sels.length; i++) {
-    var nodes = document.querySelectorAll(sels[i].sel);
-    for (var j = 0; j < nodes.length; j++) {
-      var el = nodes[j];
-      var val = sels[i].ce ? el.innerText : el.value;
-      if (typeof val === 'string' && val.trim().length > 0) return val;
-    }
-  }
-  return '';
-})()";
-
-        private static string BuildRestoreDraftScript(string jsonDraft)
+        private void OpenExternalLink(string url)
         {
-            return @"
-(function(text) {
-  let tries = 0;
-  function isVisible(el) {
-    return !!(el && (el.offsetParent !== null || el.getClientRects().length > 0));
-  }
-  function pickCandidate(sels) {
-    for (let i = 0; i < sels.length; i++) {
-      const nodes = document.querySelectorAll(sels[i]);
-      for (let j = 0; j < nodes.length; j++) {
-        if (isVisible(nodes[j])) return nodes[j];
-      }
-      if (nodes.length > 0) return nodes[0];
-    }
-    return null;
-  }
-  function attempt() {
-    const compTa = pickCandidate(['textarea[data-composer]:not([readonly]):not([disabled])']);
-    const compCe = pickCandidate(['[contenteditable=""true""][data-composer]']);
-    const ta = compTa || (!compCe ? pickCandidate(['form textarea:not([readonly]):not([disabled])', 'textarea:not([readonly]):not([disabled])']) : null);
-    if (ta) {
-      if (!ta.value) {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        if (setter) setter.call(ta, text); else ta.value = text;
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      return;
-    }
-    const ce = compCe || pickCandidate(['form [contenteditable=""true""]', '[contenteditable=""true""]']);
-    if (ce) {
-      if (!(ce.innerText || '').trim()) {
-        ce.innerText = text;
-        ce.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      return;
-    }
-    if (++tries < 20) setTimeout(attempt, 200);
-  }
-  setTimeout(attempt, 250);
-})(" + jsonDraft + ");";
-        }
-
-        private async Task TryRestoreDraftAsync(string draft)
-        {
+            Uri target;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out target) ||
+                (target.Scheme != Uri.UriSchemeHttp && target.Scheme != Uri.UriSchemeHttps) ||
+                target.UserInfo.Length != 0) return;
             try
             {
-                if (IsDisposed || _webView == null || _webView.CoreWebView2 == null) return;
-                var serializer = new JavaScriptSerializer();
-                var jsonDraft = serializer.Serialize(draft);
-                var script = BuildRestoreDraftScript(jsonDraft);
-                await _webView.CoreWebView2.ExecuteScriptAsync(script);
+                using (var p = Process.Start(new ProcessStartInfo { FileName = target.AbsoluteUri, UseShellExecute = true })) { }
             }
-            catch { }
+            catch (Exception ex) { _log("[WARN] 打开外部链接失败: " + ex.Message); }
         }
 
-        private async Task<string> TryCaptureDraftAsync()
+        private async void SuspendHiddenView()
         {
-            try
-            {
-                if (IsDisposed || !_webViewReady || _webView == null || _webView.CoreWebView2 == null) return "";
-                var execTask = _webView.CoreWebView2.ExecuteScriptAsync(TryCaptureDraftScript);
-                var done = await Task.WhenAny(execTask, Task.Delay(250));
-                if (done != execTask) return "";
-                var rawJson = await execTask;
-                if (string.IsNullOrEmpty(rawJson) || rawJson == "null") return "";
-                var serializer = new JavaScriptSerializer();
-                return serializer.Deserialize<string>(rawJson) ?? "";
-            }
-            catch { return ""; }
-        }
-
-        private async void HandleCloseToTrayAsync(bool releaseMemory)
-        {
-            if (_closingToTray) return;
-            _closingToTray = true;
-            int gen = Interlocked.Increment(ref _closeToTrayGen);
-
-            string currentUrl = "";
-            string draft = "";
-
-            try
-            {
-                if (_webViewReady && _webView != null && _webView.CoreWebView2 != null)
-                {
-                    currentUrl = _webView.CoreWebView2.Source ?? "";
-                    if (releaseMemory) draft = await TryCaptureDraftAsync();
-                }
-            }
-            catch { }
-
-            await Task.Delay(20);
-            if (gen != Volatile.Read(ref _closeToTrayGen))
-            {
-                return;
-            }
-            _closingToTray = false;
-            if (IsDisposed || _allowClose)
-            {
-                return;
-            }
-
-            if (_onClosedToTray != null) _onClosedToTray(currentUrl, draft, releaseMemory);
-            if (!releaseMemory && !IsDisposed && !Visible)
-            {
-                CancelBackgroundLowMemoryTimer();
-                SetWebViewMemoryTarget(true);
-                NativeUi.TrimMemory();
-            }
+            if (!_webViewReady || Visible || _allowClose || IsDisposed || _webView == null) return;
+            CancelBackgroundLowMemoryTimer();
+            SetWebViewMemoryTarget(true);
+            try { await _webView.CoreWebView2.TrySuspendAsync(); }
+            catch (Exception ex) { if (!IsDisposed) _log("[WARN] 暂停隐藏界面失败: " + ex.Message); }
         }
 
         private void CaptureWindowState()
@@ -949,21 +747,7 @@ namespace DshLite
 
         public void ForceClose()
         {
-            CancelPendingCloseToTray();
-            if (Visible) CaptureWindowState();
             _allowClose = true;
-            CancelBackgroundLowMemoryTimer();
-            if (_revealFallbackTimer != null)
-            {
-                _revealFallbackTimer.Stop();
-                _revealFallbackTimer.Dispose();
-                _revealFallbackTimer = null;
-            }
-            if (_webView != null && !_webView.IsDisposed)
-            {
-                try { _webView.Dispose(); } catch { }
-                _webView = null;
-            }
             if (!IsDisposed) Close();
         }
 
@@ -975,14 +759,17 @@ namespace DshLite
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
+            if (e.CloseReason == CloseReason.UserClosing)
             {
-                e.Cancel = true;
-                CaptureWindowState();
-                Hide();
-                bool release = _shouldReleaseOnClose != null && _shouldReleaseOnClose();
-                HandleCloseToTrayAsync(release);
-                return;
+                if (Visible) CaptureWindowState();
+                if (!_allowClose && !_shouldReleaseOnClose())
+                {
+                    e.Cancel = true;
+                    if (_webView != null) _webView.Visible = false;
+                    Hide();
+                    SuspendHiddenView();
+                    return;
+                }
             }
             base.OnFormClosing(e);
         }

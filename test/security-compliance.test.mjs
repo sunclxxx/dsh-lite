@@ -10,16 +10,16 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 
-const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-lite-sec-test-"));
+const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-sec-test-"));
 const prevEnv = {
   DSH_HOME: process.env.DSH_HOME,
-  DSH_LITE_LAUNCHER: process.env.DSH_LITE_LAUNCHER,
-  DSH_LITE_IPC_SECRET: process.env.DSH_LITE_IPC_SECRET
+  DSH_DESK_LAUNCHER: process.env.DSH_DESK_LAUNCHER,
+  DSH_DESK_IPC_SECRET: process.env.DSH_DESK_IPC_SECRET
 };
 
 process.env.DSH_HOME = tmpHome;
-process.env.DSH_LITE_LAUNCHER = "1";
-process.env.DSH_LITE_IPC_SECRET = "sec-test-secret-token";
+process.env.DSH_DESK_LAUNCHER = "1";
+process.env.DSH_DESK_IPC_SECRET = "sec-test-secret-token";
 
 const { apply } = await import("../lib/index.js");
 
@@ -27,11 +27,11 @@ const origWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = (chunk, ...rest) => {
   const text = String(chunk);
   if (
-    text.startsWith("__DSH_LITE_NOTIFY__ ") ||
-    text.startsWith("__DSH_LITE_CONFIG__ ") ||
-    text.startsWith("__DSH_LITE_DISMISS__ ") ||
-    text.startsWith("__DSH_LITE_CMD__ ") ||
-    text.startsWith("[dsh-lite]")
+    text.startsWith("__DSH_DESK_NOTIFY__ ") ||
+    text.startsWith("__DSH_DESK_CONFIG__ ") ||
+    text.startsWith("__DSH_DESK_DISMISS__ ") ||
+    text.startsWith("__DSH_DESK_CMD__ ") ||
+    text.startsWith("[dsh-desk]")
   ) {
     return true;
   }
@@ -48,7 +48,7 @@ after(() => {
 });
 
 function createApiHarness({ allowAuth = true, ipcSecret = "sec-test-secret-token" } = {}) {
-  process.env.DSH_LITE_IPC_SECRET = ipcSecret;
+  process.env.DSH_DESK_IPC_SECRET = ipcSecret;
   let registeredRoute = null;
   let authAllowed = allowAuth;
 
@@ -87,7 +87,7 @@ function createApiHarness({ allowAuth = true, ipcSecret = "sec-test-secret-token
   async function invokeRaw(method, subPath, rawBody, headers = {}) {
     const req = new EventEmitter();
     req.method = method;
-    req.url = `/dsh-lite/api${subPath}`;
+    req.url = `/dsh-desk/api${subPath}`;
     req.headers = headers;
     req.destroy = () => {};
     let statusCode = 0;
@@ -130,7 +130,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
     fs.mkdirSync(tmpHome, { recursive: true });
   });
 
-  it("rejects wrong or empty x-dsh-lite-secret on /decision without falling through to fence", async () => {
+  it("rejects wrong or empty x-dsh-desk-secret on /decision without falling through to fence", async () => {
     // Notice allowAuth=true: wrong or empty secret MUST still return 403!
     const harness = createApiHarness({ allowAuth: true });
 
@@ -138,7 +138,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
       "POST",
       "/decision",
       JSON.stringify({ requestId: "r1", decision: "allow" }),
-      { "x-dsh-lite-secret": "wrong-secret" }
+      { "x-dsh-desk-secret": "wrong-secret" }
     );
     assert.equal(wrongSecret.status, 403);
     assert.equal(wrongSecret.headers["Cache-Control"], "private, no-store");
@@ -148,7 +148,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
       "POST",
       "/decision",
       JSON.stringify({ requestId: "r1", decision: "allow" }),
-      { "x-dsh-lite-secret": "" }
+      { "x-dsh-desk-secret": "" }
     );
     assert.equal(emptySecret.status, 403);
 
@@ -158,7 +158,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
       "POST",
       "/decision",
       JSON.stringify({ requestId: "r1", decision: "allow" }),
-      { "x-dsh-lite-secret": "anything" }
+      { "x-dsh-desk-secret": "anything" }
     );
     assert.equal(rejectedWhenUnset.status, 403);
 
@@ -238,6 +238,11 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
     );
     assert.equal(badShortcut.status, 400);
 
+    const invalidFlag = await harness.invokeRaw("POST", "/shortcut", JSON.stringify({ target: "startup", enabled: "false" }));
+    assert.equal(invalidFlag.status, 400);
+    const invalidDecision = await harness.invokeRaw("POST", "/decision", JSON.stringify({ requestId: "pending", decision: "later" }));
+    assert.equal(invalidDecision.status, 400);
+
     const badAction = await harness.invokeRaw(
       "POST",
       "/action",
@@ -287,7 +292,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
           {
             hostname: "127.0.0.1",
             port,
-            path: "/dsh-lite/api/settings",
+            path: "/dsh-desk/api/settings",
             method: "POST",
             headers: {
               "content-type": "application/json",

@@ -3,20 +3,19 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace DshLite
+namespace DshDesk
 {
     internal static class Program
     {
         private static string ResolveRuntimeDir()
         {
             var dshHome = Environment.GetEnvironmentVariable("DSH_HOME");
-            if (!string.IsNullOrWhiteSpace(dshHome)) return Path.Combine(dshHome.Trim(), "dsh-lite");
+            if (!string.IsNullOrWhiteSpace(dshHome)) return Path.Combine(dshHome.Trim(), "dsh-desk");
             var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return Path.Combine(userHome, ".dsh", "dsh-lite");
+            return Path.Combine(userHome, ".dsh", "dsh-desk");
         }
 
         private static void RenderVisualPreviews(string outDir)
@@ -37,7 +36,7 @@ namespace DshLite
                     new TrayPopupItem { Kind = "action", IconKind = "exit", Label = "退出", IsDanger = true, Enabled = true }
                 };
 
-                using (var popup = new LiteTrayPopup(items, dark, 1.0f))
+                using (var popup = new DeskTrayPopup(items, dark, 1.0f))
                 using (var bmp = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
                 {
                     popup.RenderToBitmap(bmp, 3);
@@ -55,12 +54,12 @@ namespace DshLite
                 try
                 {
                     using (var ico = NativeUi.LoadManagedIcon(appIcoPath, 32))
-                    using (var titleBar = new LiteTitleBar(dark, null, null, null, 1.0f, lockDpi: true, logoLight: logoL, logoDark: logoD, ownsLogos: false))
-                    using (var splash = new LiteSplashPanel(ico, appPng, dark, 1.0f, lockDpi: true, ownsPixelPng: false))
+                    using (var titleBar = new DeskTitleBar(dark, null, null, null, 1.0f, lockDpi: true, logoLight: logoL, logoDark: logoD, ownsLogos: false))
+                    using (var splash = new DeskSplashPanel(ico, appPng, dark, 1.0f, lockDpi: true, ownsPixelPng: false))
                     using (var bmp = new Bitmap(520, 300, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(bmp))
                     {
-                        int barH = LiteTitleBar.BaseHeight;
+                        int barH = DeskTitleBar.BaseHeight;
                         var pal = new NeutralPalette(dark);
                         g.Clear(pal.Canvas);
                         titleBar.RenderToGraphics(g, bmp.Width, 3);
@@ -97,6 +96,7 @@ namespace DshLite
             bool releaseExisting = false;
             string profileOverride = null;
             string renderPreviewDir = null;
+            int attachPort = 0;
 
             var list = args ?? new string[0];
             for (int i = 0; i < list.Length; i++)
@@ -112,6 +112,10 @@ namespace DshLite
                 else if (arg.Equals("--release", StringComparison.OrdinalIgnoreCase) ||
                          arg.Equals("--hibernate", StringComparison.OrdinalIgnoreCase)) releaseExisting = true;
                 else if (arg.Equals("--profile", StringComparison.OrdinalIgnoreCase) && i + 1 < list.Length) profileOverride = list[++i];
+                else if (arg.Equals("--attach-port", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (++i >= list.Length || !int.TryParse(list[i], out attachPort) || attachPort < 1 || attachPort > 65535) return;
+                }
                 else if (arg.Equals("--render-preview", StringComparison.OrdinalIgnoreCase) && i + 1 < list.Length) renderPreviewDir = list[++i];
             }
 
@@ -126,14 +130,17 @@ namespace DshLite
             var runtimeDir = ResolveRuntimeDir();
             Directory.CreateDirectory(runtimeDir);
 
-            var settings = TraySettings.Load(Path.Combine(runtimeDir, "settings.json"));
+            var settingsPath = Path.Combine(runtimeDir, "settings.json");
+            if (!File.Exists(settingsPath))
+                settingsPath = Path.Combine(Path.GetDirectoryName(runtimeDir), "dsh-lite", "settings.json");
+            var settings = TraySettings.Load(settingsPath);
             if (TraySettings.IsValidProfile(profileOverride)) settings.profile = profileOverride.Trim();
 
-            var instanceKey = Regex.Replace(settings.profile ?? "web", @"[^a-zA-Z0-9_-]", "_");
-            var mutexName = @"Local\DshLite_Mutex_" + instanceKey;
-            var openEventName = @"Local\DshLite_Open_" + instanceKey;
-            var stopEventName = @"Local\DshLite_Stop_" + instanceKey;
-            var releaseEventName = @"Local\DshLite_Release_" + instanceKey;
+            var instanceKey = TraySettings.GetInstanceKey(runtimeDir, settings.profile);
+            var mutexName = @"Local\DshDesk_Mutex_" + instanceKey;
+            var openEventName = @"Local\DshDesk_Open_" + instanceKey;
+            var stopEventName = @"Local\DshDesk_Stop_" + instanceKey;
+            var releaseEventName = @"Local\DshDesk_Release_" + instanceKey;
 
             bool createdNew;
             using (var mutex = new Mutex(true, mutexName, out createdNew))
@@ -145,17 +152,17 @@ namespace DshLite
                 if (releaseExisting) { if (!createdNew) releaseSignal.Set(); return; }
                 if (!createdNew)
                 {
-                    if (settings.ShouldOpenExistingInstance(isStartupLaunch, forceSilent, toastActivated))
+                    if (attachPort != 0 || settings.ShouldOpenExistingInstance(isStartupLaunch, forceSilent, toastActivated))
                     {
                         openSignal.Set();
                     }
                     return;
                 }
 
-                bool startSilent = settings.ShouldStartSilent(isStartupLaunch, forceSilent, toastActivated);
+                bool startSilent = attachPort == 0 && settings.ShouldStartSilent(isStartupLaunch, forceSilent, toastActivated);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayAppContext(settings, runtimeDir, startSilent, openSignal, stopSignal, releaseSignal));
+                Application.Run(new TrayAppContext(settings, runtimeDir, startSilent, openSignal, stopSignal, releaseSignal, attachPort));
             }
         }
     }

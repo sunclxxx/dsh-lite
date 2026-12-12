@@ -5,12 +5,12 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
-using System.Runtime;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace DshLite
+namespace DshDesk
 {
     internal static class NativeUi
     {
@@ -80,9 +80,6 @@ namespace DshLite
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
-
-        [DllImport("kernel32.dll")]
-        public static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -413,18 +410,6 @@ namespace DshLite
             return sf;
         }
 
-        public static void TrimMemory()
-        {
-            try
-            {
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(2, GCCollectionMode.Forced, true, true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Forced, true, true);
-                SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
-            }
-            catch { }
-        }
     }
 
     internal sealed class ProcessJob : IDisposable
@@ -434,7 +419,7 @@ namespace DshLite
         public ProcessJob()
         {
             _handle = CreateJobObject(IntPtr.Zero, null);
-            if (_handle == IntPtr.Zero) return;
+            if (_handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
 
             var extended = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
             {
@@ -449,7 +434,12 @@ namespace DshLite
             try
             {
                 Marshal.StructureToPtr(extended, ptr, false);
-                SetInformationJobObject(_handle, JobObjectInfoType.ExtendedLimitInformation, ptr, (uint)length);
+                if (!SetInformationJobObject(_handle, JobObjectInfoType.ExtendedLimitInformation, ptr, (uint)length))
+                {
+                    var error = new Win32Exception(Marshal.GetLastWin32Error());
+                    Dispose();
+                    throw error;
+                }
             }
             finally { Marshal.FreeHGlobal(ptr); }
         }
@@ -504,10 +494,10 @@ namespace DshLite
             public UIntPtr PeakJobMemoryUsed;
         }
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
 
-        [DllImport("kernel32.dll")]
+        [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetInformationJobObject(IntPtr hJob, JobObjectInfoType infoType, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
 
         [DllImport("kernel32.dll", SetLastError = true)]

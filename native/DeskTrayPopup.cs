@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Windows.Forms;
 
-namespace DshLite
+namespace DshDesk
 {
     internal sealed class TrayPopupItem
     {
@@ -22,7 +22,7 @@ namespace DshLite
     }
 
     // Minimalist Win11 Tray Popup (replaces legacy WinForms ContextMenuStrip)
-    internal sealed class LiteTrayPopup : Form
+    internal sealed class DeskTrayPopup : Form
     {
         private const int CS_DROPSHADOW = 0x00020000;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -32,7 +32,7 @@ namespace DshLite
         private readonly float _dpi;
         private int _hoverIndex = -1;
 
-        public LiteTrayPopup(List<TrayPopupItem> items, bool dark, float dpiOverride = 0f)
+        public DeskTrayPopup(List<TrayPopupItem> items, bool dark, float dpiOverride = 0f)
         {
             _items = items;
             _pal = new NeutralPalette(dark);

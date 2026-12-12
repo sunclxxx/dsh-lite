@@ -5,16 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 
-const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-lite-plugin-test-"));
+const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-plugin-test-"));
 const prevEnv = {
   DSH_HOME: process.env.DSH_HOME,
-  DSH_LITE_LAUNCHER: process.env.DSH_LITE_LAUNCHER,
-  DSH_LITE_IPC_SECRET: process.env.DSH_LITE_IPC_SECRET
+  DSH_DESK_LAUNCHER: process.env.DSH_DESK_LAUNCHER,
+  DSH_DESK_IPC_SECRET: process.env.DSH_DESK_IPC_SECRET
 };
 
 process.env.DSH_HOME = tmpHome;
-process.env.DSH_LITE_LAUNCHER = "1";
-process.env.DSH_LITE_IPC_SECRET = "test-secret-64-bytes-token";
+process.env.DSH_DESK_LAUNCHER = "1";
+process.env.DSH_DESK_IPC_SECRET = "test-secret-64-bytes-token";
 
 const { apply } = await import("../lib/index.js");
 const {
@@ -32,19 +32,19 @@ const origWrite = process.stdout.write.bind(process.stdout);
 
 process.stdout.write = (chunk, ...rest) => {
   const text = String(chunk);
-  if (text.startsWith("__DSH_LITE_NOTIFY__ ")) {
-    capturedNotify.push(JSON.parse(text.slice("__DSH_LITE_NOTIFY__ ".length).trim()));
+  if (text.startsWith("__DSH_DESK_NOTIFY__ ")) {
+    capturedNotify.push(JSON.parse(text.slice("__DSH_DESK_NOTIFY__ ".length).trim()));
     return true;
   }
-  if (text.startsWith("__DSH_LITE_CONFIG__ ")) {
-    capturedConfig.push(JSON.parse(text.slice("__DSH_LITE_CONFIG__ ".length).trim()));
+  if (text.startsWith("__DSH_DESK_CONFIG__ ")) {
+    capturedConfig.push(JSON.parse(text.slice("__DSH_DESK_CONFIG__ ".length).trim()));
     return true;
   }
-  if (text.startsWith("__DSH_LITE_DISMISS__ ")) {
-    capturedDismiss.push(JSON.parse(text.slice("__DSH_LITE_DISMISS__ ".length).trim()));
+  if (text.startsWith("__DSH_DESK_DISMISS__ ")) {
+    capturedDismiss.push(JSON.parse(text.slice("__DSH_DESK_DISMISS__ ".length).trim()));
     return true;
   }
-  if (text.startsWith("[dsh-lite]")) return true;
+  if (text.startsWith("[dsh-desk]")) return true;
   return origWrite(chunk, ...rest);
 };
 
@@ -63,8 +63,8 @@ function createMockPlugin({
   launcher = "1",
   ipcSecret = "test-secret-64-bytes-token"
 } = {}) {
-  process.env.DSH_LITE_LAUNCHER = launcher;
-  process.env.DSH_LITE_IPC_SECRET = ipcSecret;
+  process.env.DSH_DESK_LAUNCHER = launcher;
+  process.env.DSH_DESK_IPC_SECRET = ipcSecret;
 
   const listeners = new Map();
   const settingsListeners = [];
@@ -140,7 +140,7 @@ function createMockPlugin({
   async function invokeApi(method, subPath, bodyObj, headers = {}) {
     const req = new EventEmitter();
     req.method = method;
-    req.url = `/dsh-lite/api${subPath}`;
+    req.url = `/dsh-desk/api${subPath}`;
     req.headers = headers;
     let statusCode = 0;
     let responseHeaders = {};
@@ -257,6 +257,19 @@ describe("Settings sanitization & atomic persistence", () => {
     assert.deepEqual(loadSettings(), DEFAULT_SETTINGS);
   });
 
+  it("reads v1 options on upgrade without replacing an existing Desk profile", () => {
+    const legacy = path.join(tmpHome, "dsh-lite");
+    fs.mkdirSync(legacy);
+    const old = path.join(legacy, "settings.json");
+    fs.writeFileSync(old, JSON.stringify({ silentStart: "always", releaseOnClose: false }));
+    assert.equal(loadSettings().silentStart, "always");
+    assert.ok(!fs.existsSync(getSettingsFilePath()));
+    saveSettings({ silentStart: "off" });
+    assert.equal(loadSettings().silentStart, "off");
+    assert.equal(loadSettings().releaseOnClose, false);
+    assert.equal(JSON.parse(fs.readFileSync(old)).silentStart, "always");
+  });
+
   it("saves settings atomically without leaving temporary files behind", () => {
     const saved = saveSettings({ port: 4123, notifySound: false, silentStart: "off" });
     assert.equal(saved.port, 4123);
@@ -284,7 +297,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
 
   it("preserves system theme against bare resolvedDark and syncs explicit modes", async () => {
     const harness = createMockPlugin();
-    assert.ok(harness.registeredRoute && harness.registeredRoute.path === "/dsh-lite/api");
+    assert.ok(harness.registeredRoute && harness.registeredRoute.path === "/dsh-desk/api");
 
     const keepSysRes = await harness.invokeApi("POST", "/theme", { resolvedDark: false });
     assert.equal(keepSysRes.status, 200);
@@ -315,7 +328,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
               type: "tool-call",
               id: "call-101",
               name: "pwsh",
-              arguments: JSON.stringify({ command: "pnpm test && git status", cwd: "C:/Users/demo/dsh-lite" })
+              arguments: JSON.stringify({ command: "pnpm test && git status", cwd: "C:/Users/demo/dsh-desk" })
             }
           ]
         }
@@ -323,6 +336,10 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     });
 
     const approvalHandler = harness.listeners.get("approval/request")[0];
+    harness.pendingRemoteEvents.set("unrelated", {
+      id: "unrelated",
+      frame: { event: "approval/request", agentId: "sess-1", request: {} }
+    });
     harness.pendingRemoteEvents.set("gw-evt-1", {
       id: "gw-evt-1",
       frame: { event: "approval/request", agentId: "sess-1", request: { callId: "call-101" } }
@@ -357,7 +374,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
       "POST",
       "/decision",
       { requestId: approvalToast.requestId, decision: "allow" },
-      { "x-dsh-lite-secret": process.env.DSH_LITE_IPC_SECRET }
+      { "x-dsh-desk-secret": process.env.DSH_DESK_IPC_SECRET }
     );
     assert.equal(okDecision.status, 200);
     assert.equal(okDecision.data.resolved, true);
@@ -409,7 +426,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
       "POST",
       "/decision",
       { requestId: planToast.requestId, decision: "reject" },
-      { "x-dsh-lite-secret": process.env.DSH_LITE_IPC_SECRET }
+      { "x-dsh-desk-secret": process.env.DSH_DESK_IPC_SECRET }
     );
     const planAnswer = await planPromise;
     assert.deepEqual(planAnswer, { answers: [{ id: "plan-q", selected: ["暂不执行"] }] });
@@ -448,7 +465,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
       "POST",
       "/decision",
       { requestId: authToast.requestId, decision: "allow" },
-      { "x-dsh-lite-secret": process.env.DSH_LITE_IPC_SECRET }
+      { "x-dsh-desk-secret": process.env.DSH_DESK_IPC_SECRET }
     );
     assert.deepEqual(await authIntentPromise, { answers: [{ id: "auth-q", selected: ["Allow once"] }] });
 
@@ -629,6 +646,37 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     assert.doesNotMatch(t4.preview, /nested-key-999|nested-tok-888|nested-pw-777|npm_secret_value_123|jwt_secret_value_456/);
     assert.match(t4.preview, /NPM_TOKEN=\*\*\*/);
     assert.match(t4.preview, /JWT_SECRET=\*\*\*/);
+
+    sessionHandler(sess, {
+      type: "assistant/message",
+      data: { message: { content: [{
+        type: "tool-call", id: "large-write", name: "edit_file",
+        arguments: JSON.stringify({ content: "a".repeat(100000) })
+      }] } }
+    });
+    const pending = approvalHandler.fn(
+      { agent: { id: sess.id }, toolName: "edit_file", callId: "large-write" },
+      () => Promise.resolve("rejected")
+    );
+    assert.match(capturedNotify.at(-1).preview, /主窗口/);
+    assert.equal(await pending, "rejected");
+  });
+
+  it("tracks active sessions for shutdown even with all notifications muted", () => {
+    saveSettings({ notifyEnabled: false });
+    const { listeners } = createMockPlugin();
+    const onEvent = listeners.get("session/event")[0].fn;
+    const dispose = listeners.get("session/disposed")[0].fn;
+    onEvent({ id: "a" }, { type: "turn/start" });
+    onEvent({ id: "a" }, { type: "turn/start" });
+    assert.equal(capturedConfig.at(-1).activeTurns, 1);
+    onEvent({ id: "b" }, { type: "turn/start" });
+    assert.equal(capturedConfig.at(-1).activeTurns, 2);
+    onEvent({ id: "a" }, { type: "turn/end" });
+    assert.equal(capturedConfig.at(-1).activeTurns, 1);
+    dispose({ id: "b" });
+    assert.equal(capturedConfig.at(-1).activeTurns, 0);
+    assert.equal(capturedNotify.length, 0);
   });
 
   it("gates approval/asked, filters subagents, and localizes EN/ZH notifications live", async () => {
@@ -723,7 +771,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     assert.equal(capturedNotify.at(-1).badge, "max-tokens");
     assert.equal(capturedNotify.at(-1).title, "Output Limit Reached");
 
-    // Browser mode (DSH_LITE_LAUNCHER !== "1") must suppress approval/asked
+    // Browser mode (DSH_DESK_LAUNCHER !== "1") must suppress approval/asked
     const browserHarness = createMockPlugin({ launcher: "0" });
     const browserSessionHandler = browserHarness.listeners.get("session/event")[0].fn;
     const beforeBrowser = capturedNotify.length;

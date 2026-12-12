@@ -4,10 +4,10 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Windows.Forms;
 
-namespace DshLite
+namespace DshDesk
 {
-    // Lightweight loading splash docked directly beneath native LiteTitleBar
-    internal sealed class LiteSplashPanel : Panel
+    // Lightweight loading splash docked directly beneath native DeskTitleBar
+    internal sealed class DeskSplashPanel : Panel
     {
         private const int WM_NCHITTEST = 0x0084;
         private const int HTTRANSPARENT = -1;
@@ -22,7 +22,7 @@ namespace DshLite
         private string _subtitle = "正在启动本地服务...";
         private float _phase;
 
-        public LiteSplashPanel(
+        public DeskSplashPanel(
             Icon icon,
             Image pixelAppPng,
             bool dark,
@@ -39,7 +39,7 @@ namespace DshLite
 
             Dock = DockStyle.Fill;
             DoubleBuffered = true;
-            AccessibleName = "DeepSeek Harness";
+            AccessibleName = "DSH Desk";
             AccessibleDescription = _subtitle;
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint |
@@ -151,7 +151,7 @@ namespace DshLite
             using (var titleFont = new Font(NativeUi.UiFontName, 16.67f * _dpi, FontStyle.Bold, GraphicsUnit.Pixel))
             {
                 int tw = S(400);
-                NativeUi.DrawTextClean(g, "DeepSeek Harness", titleFont,
+                NativeUi.DrawTextClean(g, "DSH Desk", titleFont,
                     new RectangleF(cx - tw / 2f, cy + S(12), tw, S(26)),
                     _pal.TextPrimary, StringAlignment.Center, StringAlignment.Center, true);
             }

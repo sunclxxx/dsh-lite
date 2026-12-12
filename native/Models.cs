@@ -3,11 +3,12 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace DshLite
+namespace DshDesk
 {
     internal sealed class TraySettings
     {
@@ -33,7 +34,10 @@ namespace DshLite
 
         public static bool IsValidProfile(string value)
         {
-            return !string.IsNullOrWhiteSpace(value) && ProfileRegex.IsMatch(value.Trim());
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            var name = value.Trim();
+            return ProfileRegex.IsMatch(name) && name != "." && name != ".." &&
+                !name.Equals("node_modules", StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool IsValidHost(string value)
@@ -78,18 +82,50 @@ namespace DshLite
             return string.Format("http://{0}:{1}", FormatHostForUrl(rawHost), port);
         }
 
-        public static bool IsLocalHost(string candidateHost, string configuredHost)
+        public static string GetInstanceKey(string runtimeDir, string profile)
         {
-            if (string.IsNullOrWhiteSpace(candidateHost)) return false;
-            var cand = NormalizeConnectHost(candidateHost);
-            var conf = NormalizeConnectHost(configuredHost);
-            if (cand.Equals(conf, StringComparison.OrdinalIgnoreCase)) return true;
-            if (cand.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)) return true;
-            if (cand.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-            if (cand.Equals("::1", StringComparison.OrdinalIgnoreCase)) return true;
+            var dir = Path.GetFullPath(runtimeDir).TrimEnd(Path.DirectorySeparatorChar);
+            var defaultDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh", "dsh-desk");
+            if (string.Equals(dir, defaultDir, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(profile, "web", StringComparison.OrdinalIgnoreCase)) return "web";
+            using (var sha = SHA256.Create())
+            {
+                var bytes = Encoding.UTF8.GetBytes(dir.ToUpperInvariant() + "\0" + profile.ToUpperInvariant());
+                return BitConverter.ToString(sha.ComputeHash(bytes), 0, 16).Replace("-", "");
+            }
+        }
 
+        private static bool IsLoopback(string host)
+        {
             IPAddress ip;
-            return IPAddress.TryParse(cand, out ip) && IPAddress.IsLoopback(ip);
+            return string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                (IPAddress.TryParse(host, out ip) && IPAddress.IsLoopback(ip));
+        }
+
+        public static bool TryGetAnnouncedUrl(string line, string host, int port, out Uri url)
+        {
+            url = null;
+            const string prefix = "dsh web: ";
+            if (line == null || !line.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            Uri announced;
+            if (!Uri.TryCreate(line.Substring(prefix.Length).Trim(), UriKind.Absolute, out announced) ||
+                (announced.Scheme != Uri.UriSchemeHttp && announced.Scheme != Uri.UriSchemeHttps) ||
+                announced.Port != port || announced.UserInfo.Length != 0) return false;
+            var target = NormalizeConnectHost(announced.Host);
+            var configured = NormalizeConnectHost(host);
+            if (!string.Equals(target, configured, StringComparison.OrdinalIgnoreCase) &&
+                !(IsLoopback(target) && IsLoopback(configured))) return false;
+            url = new UriBuilder(announced) { Host = target }.Uri;
+            return true;
+        }
+
+        public static bool IsSameWebOrigin(Uri service, string url)
+        {
+            Uri target;
+            return service != null && Uri.TryCreate(url, UriKind.Absolute, out target) &&
+                (target.Scheme == Uri.UriSchemeHttp || target.Scheme == Uri.UriSchemeHttps) &&
+                target.UserInfo.Length == 0 && target.Scheme == service.Scheme && target.Port == service.Port &&
+                string.Equals(target.IdnHost, service.IdnHost, StringComparison.OrdinalIgnoreCase);
         }
 
         public bool ResolveDarkMode()
@@ -209,6 +245,25 @@ namespace DshLite
                 return true;
             }
             return v != null && int.TryParse(v.ToString(), out result);
+        }
+    }
+
+    internal sealed class TrayDecisionReply
+    {
+        public bool ok { get; set; }
+        public bool? resolved { get; set; }
+        public string reason { get; set; }
+        public string decision { get; set; }
+
+        public static bool Read(string json, string requested)
+        {
+            var reply = new JavaScriptSerializer { MaxJsonLength = 4096 }.Deserialize<TrayDecisionReply>(json);
+            if (reply != null && reply.ok)
+            {
+                if (reply.resolved == true && reply.decision == requested) return true;
+                if (reply.resolved == false && reply.reason == "already-settled") return false;
+            }
+            throw new InvalidDataException("缺少对应的服务确认。");
         }
     }
 

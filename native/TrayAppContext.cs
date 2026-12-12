@@ -13,31 +13,34 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace DshLite
+namespace DshDesk
 {
     internal sealed class TrayAppContext : ApplicationContext
     {
-        private const string NotifyPrefix = "__DSH_LITE_NOTIFY__ ";
-        private const string ConfigPrefix = "__DSH_LITE_CONFIG__ ";
-        private const string CmdPrefix = "__DSH_LITE_CMD__ ";
-        private const string DismissPrefix = "__DSH_LITE_DISMISS__ ";
+        private const string NotifyPrefix = "__DSH_DESK_NOTIFY__ ";
+        private const string ConfigPrefix = "__DSH_DESK_CONFIG__ ";
+        private const string CmdPrefix = "__DSH_DESK_CMD__ ";
+        private const string DismissPrefix = "__DSH_DESK_DISMISS__ ";
 
         private const long MaxLogBytes = 2L * 1024 * 1024;
         private const int TrimKeepLogBytes = 200 * 1024;
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
         private static readonly Regex AnsiRegex = new Regex(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
-        private static readonly Regex WebUrlRegex = new Regex(@"(?:^|\s)(https?://[^\s]+)", RegexOptions.Compiled);
         private static readonly Regex TokenMaskRegex = new Regex(@"([?&]token=)[^&\s]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex CmdShellMetaRegex = new Regex("[&|;><`$%^()!\\r\\n\"]", RegexOptions.Compiled);
 
         private readonly TraySettings _settings;
-        private readonly bool _noOpenOnStart;
         private readonly string _runtimeDir;
         private readonly string _logFilePath;
         private readonly string _appPngPath;
         private readonly string _webViewDataDir;
-        private readonly string _ipcSecret;
+        private string _ipcSecret;
+        private WebBridge _bridge;
+        private int _activeTurns;
+        private readonly HashSet<string> _pendingRequests = new HashSet<string>();
+        private readonly HashSet<string> _sendingDecisions = new HashSet<string>();
+        private DateTime _lastRecovery = DateTime.MinValue;
         private readonly string _appIconPath;
         private readonly object _logFileLock = new object();
         private readonly EventWaitHandle _openSignal;
@@ -50,26 +53,24 @@ namespace DshLite
         private readonly NativeWindowsToastManager _toasts;
 
         private long _logBytesWritten;
-        private System.Windows.Forms.Timer _deferredTrimTimer;
+        private System.Windows.Forms.Timer _startupTimer;
+        private string _startupError;
+        private bool _windowNeedsNavigation;
 
-        private LiteTrayPopup _activePopup;
+        private DeskTrayPopup _activePopup;
         private DateTime _popupClosedAt = DateTime.MinValue;
         private MainWebWindow _mainWindow;
         private ProcessJob _job;
         private Process _dshProcess;
         private int _dshGeneration;
         private int _activePort;
-        private volatile string _activeUrl;
+        private Uri _serviceUri;
         private string _lastPageUrl;
-        private string _savedDraft;
         private string _statusShort = "正在启动";
         private string _statusDetail = "正在启动...";
         private Color _statusDotColor = Color.FromArgb(148, 163, 184);
-        private volatile string _detectedUrl;
         private volatile bool _isExiting;
         private volatile bool _isReady;
-        private bool _hasAuthedOnce;
-        private bool _hasPendingAttention;
         private Thread _signalThread;
 
         public TrayAppContext(
@@ -78,20 +79,26 @@ namespace DshLite
             bool noOpenOnStart,
             EventWaitHandle openSignal,
             EventWaitHandle stopSignal,
-            EventWaitHandle releaseSignal)
+            EventWaitHandle releaseSignal,
+            int attachPort)
         {
             _settings = settings;
             _runtimeDir = runtimeDir;
-            _noOpenOnStart = noOpenOnStart;
             _openSignal = openSignal;
             _stopSignal = stopSignal;
             _releaseSignal = releaseSignal;
-            _ipcSecret = GenerateIpcSecret();
-            _logFilePath = Path.Combine(_runtimeDir, "dsh-lite.log");
+            var key = TraySettings.GetInstanceKey(runtimeDir, settings.profile);
+            _logFilePath = Path.Combine(_runtimeDir, string.Equals(settings.profile, "web", StringComparison.OrdinalIgnoreCase)
+                ? "dsh-desk.log" : "dsh-desk-" + key + ".log");
+            try { if (File.Exists(_logFilePath)) _logBytesWritten = new FileInfo(_logFilePath).Length; }
+            catch (IOException) { }
             _appPngPath = Path.Combine(_runtimeDir, "app-256.png");
-            _webViewDataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DshLite", "WebView2");
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var dataRoot = Path.Combine(local, "DshDesk");
+            // Reuse an existing v1 profile without copying live browser databases.
+            if (key == "web" && !Directory.Exists(Path.Combine(dataRoot, "WebView2")) &&
+                Directory.Exists(Path.Combine(local, "DshLite", "WebView2"))) dataRoot = Path.Combine(local, "DshLite");
+            _webViewDataDir = key == "web" ? Path.Combine(dataRoot, "WebView2") : Path.Combine(dataRoot, key, "WebView2");
 
             _appIconPath = ResolveIconPath();
             _appIcon = NativeUi.LoadManagedIcon(_appIconPath, 32) ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
@@ -103,12 +110,12 @@ namespace DshLite
             _trayIcon = new NotifyIcon
             {
                 Icon = _traySmallIcon,
-                Text = "DeepSeek Harness · 正在启动",
+                Text = "DSH Desk · 正在启动",
                 Visible = true
             };
 
             _toasts = new NativeWindowsToastManager(
-                _runtimeDir,
+                _runtimeDir, key, settings.profile,
                 WriteLog,
                 () => RunOnUi(ShowOrRestoreMainWindow),
                 (reqId, dec) => RunOnUi(() => SendToastDecision(reqId, dec)),
@@ -127,12 +134,8 @@ namespace DshLite
 
             StartSignalListener();
             // Cold-start window visibility follows settings.silentStart ("startup" | "always" | "off") and CLI overrides.
-            bool openNow = !_noOpenOnStart;
-            StartDsh(openNow);
-            if (openNow)
-            {
-                ShowOrRestoreMainWindow();
-            }
+            StartDsh(attachPort);
+            if (!noOpenOnStart) ShowOrRestoreMainWindow();
         }
 
         private static Image TryLoadImageUnlocked(string path)
@@ -192,7 +195,7 @@ namespace DshLite
                 {
                     Kind = "header",
                     Label = _statusShort,
-                    Secondary = hasWin ? "窗口已打开" : "前端已休眠",
+                    Secondary = hasWin ? (_mainWindow.Visible ? "窗口已打开" : "窗口已隐藏") : "前端已休眠",
                     DotColor = _statusDotColor
                 },
                 new TrayPopupItem
@@ -209,7 +212,7 @@ namespace DshLite
                     Kind = "action",
                     IconKind = "hibernate",
                     Label = hasWin ? "休眠界面" : "界面已休眠",
-                    Secondary = hasWin ? "释放内存" : "0 MB",
+                    Secondary = hasWin ? "释放内存" : "",
                     Enabled = hasWin,
                     OnClick = ReleaseMainWindow
                 },
@@ -226,9 +229,18 @@ namespace DshLite
                 new TrayPopupItem
                 {
                     Kind = "action",
+                    IconKind = "window",
+                    Label = "重新加载界面",
+                    Secondary = "保留任务",
+                    Enabled = _isReady,
+                    OnClick = ReloadWindow
+                },
+                new TrayPopupItem
+                {
+                    Kind = "action",
                     IconKind = "restart",
-                    Label = "重启服务",
-                    Enabled = true,
+                    Label = _bridge != null ? "服务由终端管理" : "重启服务",
+                    Enabled = _bridge == null,
                     OnClick = RestartDsh
                 },
                 new TrayPopupItem { Kind = "separator" },
@@ -236,14 +248,14 @@ namespace DshLite
                 {
                     Kind = "action",
                     IconKind = "exit",
-                    Label = "退出",
+                    Label = _bridge == null ? "退出" : "断开并退出托盘",
                     IsDanger = true,
                     Enabled = true,
-                    OnClick = ExitApplication
+                    OnClick = () => { if (ConfirmInterrupt("退出")) ExitApplication(); }
                 }
             };
 
-            _activePopup = new LiteTrayPopup(items, _settings.ResolveDarkMode());
+            _activePopup = new DeskTrayPopup(items, _settings.ResolveDarkMode());
             _activePopup.FormClosed += (s, e) =>
             {
                 _popupClosedAt = DateTime.UtcNow;
@@ -279,11 +291,15 @@ namespace DshLite
 
         private void RunOnUi(Action action)
         {
-            if (_uiInvoker != null && !_uiInvoker.IsDisposed && _uiInvoker.IsHandleCreated)
-            {
-                try { _uiInvoker.BeginInvoke(action); return; } catch { }
-            }
-            action();
+            if (_isExiting || _uiInvoker.IsDisposed || !_uiInvoker.IsHandleCreated) return;
+            if (!_uiInvoker.InvokeRequired) { action(); return; }
+            try { _uiInvoker.BeginInvoke(new Action(() => { if (!_isExiting) action(); })); }
+            catch (InvalidOperationException) { } // Handle was destroyed during shutdown.
+        }
+
+        private void RunForService(int generation, Action action)
+        {
+            RunOnUi(() => { if (generation == _dshGeneration) action(); });
         }
 
         private void WriteLog(string line)
@@ -337,7 +353,7 @@ namespace DshLite
             catch { }
         }
 
-        private bool TryHandleProtocolLine(string rawLine)
+        private bool TryHandleProtocolLine(string rawLine, int generation)
         {
             if (string.IsNullOrEmpty(rawLine)) return false;
 
@@ -350,8 +366,15 @@ namespace DshLite
                     var dict = ser.Deserialize<Dictionary<string, object>>(json);
                     if (dict != null)
                     {
-                        RunOnUi(() =>
+                        RunForService(generation, () =>
                         {
+                            object turns;
+                            if (dict.TryGetValue("activeTurns", out turns) && turns is int)
+                            {
+                                _activeTurns = Math.Max(0, (int)turns);
+                                if (dict.Count == 1) return;
+                            }
+                            dict.Remove("profile"); // The running instance owns its profile and notification identity.
                             _settings.ApplyDictionary(dict);
                             bool dark = _settings.ResolveDarkMode();
                             if (_mainWindow != null && !_mainWindow.IsDisposed) _mainWindow.ApplyTheme(dark);
@@ -371,7 +394,7 @@ namespace DshLite
                     var cmd = ser.Deserialize<TrayCmdPayload>(json);
                     if (cmd != null && !string.IsNullOrEmpty(cmd.action))
                     {
-                        RunOnUi(() =>
+                        RunForService(generation, () =>
                         {
                             if (cmd.action == "show-log") OpenNativeTerminalLog();
                             else if (cmd.action == "release-window") ReleaseMainWindow();
@@ -392,10 +415,9 @@ namespace DshLite
                     var d = ser.Deserialize<TrayDismissPayload>(json);
                     if (d != null && !string.IsNullOrEmpty(d.requestId))
                     {
-                        RunOnUi(() =>
+                        RunForService(generation, () =>
                         {
-                            _toasts.DismissByRequestId(d.requestId);
-                            ClearPendingAttentionIfReady();
+                            CompleteRequest(d.requestId);
                         });
                     }
                 }
@@ -413,7 +435,7 @@ namespace DshLite
                     if (payload != null)
                     {
                         WriteLog(string.Format("[NOTIFY] [{0}] {1} — {2}", payload.kind ?? "info", payload.title ?? "", payload.body ?? ""));
-                        RunOnUi(() => DispatchNotification(payload));
+                        RunForService(generation, () => DispatchNotification(payload));
                     }
                 }
                 catch (Exception ex) { WriteLog("[WARN] 解析通知失败: " + ex.Message); }
@@ -427,31 +449,30 @@ namespace DshLite
         {
             if (!payload.force && !_settings.notifyEnabled) return;
 
-            bool isFocused = NativeUi.IsWindowForeground(_mainWindow);
-            if (!payload.force && isFocused && !_settings.notifyWhenFocused) return;
-
             var kind = (payload.kind ?? "info").ToLowerInvariant();
             bool needsAttention = kind == "approval" || kind == "question";
 
-            if (needsAttention && !payload.force)
+            if (needsAttention && !payload.force && !string.IsNullOrEmpty(payload.requestId))
             {
-                _hasPendingAttention = true;
-                UpdateStatus(
-                    string.Format("等待审批 · {0}", _activePort),
-                    string.Format("等待处理 | {0}: {1}", payload.title, payload.body),
-                    Color.FromArgb(245, 158, 11));
+                _pendingRequests.Add(payload.requestId);
+                RefreshServiceStatus();
             }
 
+            if (!payload.force && NativeUi.IsWindowForeground(_mainWindow) && !_settings.notifyWhenFocused) return;
             _toasts.ShowToast(payload, _settings.notifySound, _settings.toastDurationSec);
         }
 
         private void SendToastDecision(string requestId, string decision)
         {
-            if (string.IsNullOrEmpty(requestId) || !_isReady) return;
-            ClearPendingAttentionIfReady();
-            WriteLog(string.Format("[INFO] 审批快捷操作: {0} ({1})", decision == "allow" ? "允许" : "拒绝", requestId));
-
-            var endpoint = TraySettings.BuildHttpOrigin(_settings.host, _activePort) + "/dsh-lite/api/decision";
+            if (string.IsNullOrEmpty(requestId)) return;
+            if (!_isReady)
+            {
+                ShowLocalToast("warning", "审批未送达", "服务未连接，请在主窗口核对审批状态。");
+                return;
+            }
+            if (!_sendingDecisions.Add(requestId)) return;
+            var generation = _dshGeneration;
+            var endpoint = new Uri(_serviceUri, "/dsh-desk/api/decision");
             var secret = _ipcSecret;
 
             ThreadPool.QueueUserWorkItem(_ =>
@@ -461,37 +482,46 @@ namespace DshLite
                     var req = (HttpWebRequest)WebRequest.Create(endpoint);
                     req.Method = "POST";
                     req.Proxy = null;
+                    req.AllowAutoRedirect = false;
                     req.ContentType = "application/json; charset=utf-8";
-                    req.Headers["X-Dsh-Lite-Secret"] = secret;
+                    req.Headers["X-Dsh-Desk-Secret"] = secret;
                     req.Timeout = 4000;
-
-                    var ser = new JavaScriptSerializer();
-                    var bytes = Encoding.UTF8.GetBytes(ser.Serialize(new { requestId = requestId, decision = decision }));
+                    req.ReadWriteTimeout = 4000;
+                    var json = new JavaScriptSerializer { MaxJsonLength = 4096 };
+                    var bytes = Encoding.UTF8.GetBytes(json.Serialize(new { requestId = requestId, decision = decision }));
                     req.ContentLength = bytes.Length;
-                    using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+                    using (var stream = req.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
+                    bool resolved;
                     using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     {
-                        int code = (int)resp.StatusCode;
-                        if (code < 200 || code >= 300)
-                        {
-                            WriteLog("[WARN] 回传快捷审批返回异常状态: HTTP " + code);
-                        }
+                        if (resp.StatusCode != HttpStatusCode.OK || resp.ContentLength > 4096)
+                            throw new InvalidDataException("审批回执异常。");
+                        var receipt = new char[4097];
+                        int count = reader.ReadBlock(receipt, 0, receipt.Length);
+                        if (count == receipt.Length) throw new InvalidDataException("审批回执过长。");
+                        resolved = TrayDecisionReply.Read(new string(receipt, 0, count), decision);
                     }
+                    RunForService(generation, () =>
+                    {
+                        _sendingDecisions.Remove(requestId);
+                        CompleteRequest(requestId);
+                        WriteLog(resolved ? "[INFO] 快捷审批已确认。" : "[INFO] 该审批已处理或已过期。");
+                        if (!resolved) ShowLocalToast("info", "审批已结束", "这条请求已处理或已过期，请在主窗口核对结果。");
+                    });
                 }
-                catch (WebException wex)
+                catch (Exception ex)
                 {
-                    var resp = wex.Response as HttpWebResponse;
-                    if (resp != null)
+                    var webError = ex as WebException;
+                    if (webError != null && webError.Response != null) webError.Response.Dispose();
+                    WriteLog("[WARN] 回传快捷审批失败: " + ex.Message);
+                    RunForService(generation, () =>
                     {
-                        try { WriteLog("[WARN] 回传快捷审批失败: HTTP " + (int)resp.StatusCode); }
-                        finally { resp.Dispose(); }
-                    }
-                    else
-                    {
-                        WriteLog("[WARN] 回传快捷审批失败: " + wex.Message);
-                    }
+                        _sendingDecisions.Remove(requestId);
+                        if (_pendingRequests.Contains(requestId) || requestId.StartsWith("preview-", StringComparison.Ordinal))
+                            ShowLocalToast("warning", "审批结果未确认", "请打开主窗口核对，必要时在会话中处理。");
+                    });
                 }
-                catch (Exception ex) { WriteLog("[WARN] 回传快捷审批失败: " + ex.Message); }
             });
         }
 
@@ -506,38 +536,25 @@ namespace DshLite
             });
         }
 
-        private void ClearPendingAttentionIfReady()
+        private void CompleteRequest(string requestId)
         {
-            if (_hasPendingAttention && _isReady)
-            {
-                _hasPendingAttention = false;
-                var displayUrl = TraySettings.BuildHttpOrigin(_settings.host, _activePort);
-                UpdateStatus(
-                    string.Format("运行中 · {0}", _activePort),
-                    string.Format("运行中 | Profile: {0} | {1}", _settings.profile, displayUrl),
-                    Color.FromArgb(34, 197, 94));
-            }
+            _toasts.DismissByRequestId(requestId);
+            if (_pendingRequests.Remove(requestId)) RefreshServiceStatus();
         }
 
-        private void TryCaptureWebUrl(string rawLine)
+        private void RefreshServiceStatus()
         {
-            if (_detectedUrl != null || string.IsNullOrEmpty(rawLine)) return;
-            if (rawLine.IndexOf("http://", StringComparison.OrdinalIgnoreCase) < 0 &&
-                rawLine.IndexOf("https://", StringComparison.OrdinalIgnoreCase) < 0) return;
-            var cleaned = rawLine.IndexOf('\x1B') >= 0 ? AnsiRegex.Replace(rawLine, "") : rawLine;
-            var urlMatches = WebUrlRegex.Matches(cleaned);
-            foreach (Match match in urlMatches)
+            if (!_isReady) return;
+            if (_pendingRequests.Count > 0)
             {
-                if (!match.Success) continue;
-                var url = match.Groups[1].Value.TrimEnd('.', ',', ';', ')', ']');
-                Uri parsed;
-                if (Uri.TryCreate(url, UriKind.Absolute, out parsed) && parsed.Port == _activePort)
-                {
-                    _detectedUrl = url;
-                    _activeUrl = url;
-                    return;
-                }
+                var label = "待处理 " + _pendingRequests.Count + " 项";
+                UpdateStatus(label, label, Color.FromArgb(245, 158, 11));
+                return;
             }
+            var status = _bridge == null ? "运行中" : "已连接";
+            UpdateStatus(status + " · " + _activePort,
+                status + " | Profile: " + _settings.profile + " | " + _serviceUri.GetLeftPart(UriPartial.Authority),
+                Color.FromArgb(34, 197, 94));
         }
 
         private void UpdateStatus(string shortStatus, string detailStatus, Color dotColor)
@@ -547,102 +564,189 @@ namespace DshLite
                 _statusShort = shortStatus;
                 _statusDetail = detailStatus ?? shortStatus;
                 _statusDotColor = dotColor;
-                var tip = "DeepSeek Harness · " + shortStatus;
+                var tip = "DSH Desk · " + shortStatus;
                 if (tip.Length > 63) tip = tip.Substring(0, 63);
                 _trayIcon.Text = tip;
             });
         }
 
-        private void StartDsh(bool autoOpenWindow)
+        private void ReportStartupFailure(string message)
+        {
+            _startupError = message;
+            WriteLog("[ERROR] " + message);
+            UpdateStatus("启动失败", message, Color.FromArgb(239, 68, 68));
+            if (_mainWindow != null) _mainWindow.SetStartupError(message);
+            ShowLocalToast("error", "后台服务未就绪", message);
+        }
+
+        private void CancelStartupTimer()
+        {
+            if (_startupTimer == null) return;
+            _startupTimer.Stop();
+            _startupTimer.Dispose();
+            _startupTimer = null;
+        }
+
+        private void ServiceReady(Uri url)
+        {
+            CancelStartupTimer();
+            _serviceUri = url;
+            _activePort = url.Port;
+            _isReady = true;
+            _startupError = null;
+            WriteLog("[INFO] dsh Web 服务已就绪: " + url.GetLeftPart(UriPartial.Authority));
+            RefreshServiceStatus();
+            if (_mainWindow != null && _mainWindow.Visible) NavigateWindowIfNeeded();
+        }
+
+        private async void ReadBridge(WebBridge bridge, int generation)
+        {
+            try
+            {
+                string line;
+                while ((line = await bridge.ReadLineAsync()) != null)
+                {
+                    if (_isExiting || generation != _dshGeneration) return;
+                    TryHandleProtocolLine(line, generation);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_isExiting && generation == _dshGeneration) WriteLog("[WARN] 终端连接中断: " + ex.Message);
+            }
+            if (_isExiting || generation != _dshGeneration) return;
+            StopDshProcess();
+            ReportStartupFailure("终端服务已断开。可从托盘重新启动服务。");
+        }
+
+        private async void StartDsh(int attachPort = 0)
         {
             StopDshProcess();
-            int dshGen = Interlocked.Increment(ref _dshGeneration);
-            _isReady = false;
-            _hasAuthedOnce = false;
-            _hasPendingAttention = false;
-            _detectedUrl = null;
+            int generation = _dshGeneration;
+            _serviceUri = null;
+            _startupError = null;
             _lastPageUrl = null;
+            _windowNeedsNavigation = true;
 
-            try { lock (_logFileLock) { File.WriteAllText(_logFilePath, "", Utf8NoBom); _logBytesWritten = 0; } } catch { }
-
-            _activePort = FindAvailablePort(_settings.host, _settings.port);
-            _activeUrl = TraySettings.BuildHttpOrigin(_settings.host, _activePort);
-
-            if (_activePort != _settings.port)
-                WriteLog(string.Format("[INFO] 端口 {0} 已被占用，自动切换至 {1}。", _settings.port, _activePort));
+            string host = _settings.host;
+            string profile = _settings.profile;
+            int requested = attachPort == 0 ? _settings.port : attachPort;
+            UpdateStatus("正在启动", "正在连接本地服务...", Color.FromArgb(148, 163, 184));
+            try
+            {
+                var bridge = await WebBridge.ConnectAsync(_runtimeDir, profile, requested);
+                if (_isExiting || generation != _dshGeneration)
+                {
+                    if (bridge != null) bridge.Dispose();
+                    return;
+                }
+                if (bridge != null)
+                {
+                    _bridge = bridge;
+                    _ipcSecret = bridge.Secret;
+                    WriteLog("[INFO] 复用当前终端的 dsh Web 服务。");
+                    ServiceReady(bridge.Service);
+                    ReadBridge(bridge, generation);
+                    return;
+                }
+                if (attachPort != 0)
+                {
+                    ReportStartupFailure("原服务已离线，请在终端确认 dsh web 的运行状态。");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_isExiting || generation != _dshGeneration) return;
+                WriteLog("[WARN] 连接本地服务失败: " + ex.Message);
+                if (attachPort != 0 || FindAvailablePort(host, requested) != requested)
+                {
+                    ReportStartupFailure("无法连接已有服务，请检查终端中的 dsh web。");
+                    return;
+                }
+            }
+            _ipcSecret = GenerateIpcSecret();
+            int port = FindAvailablePort(host, requested);
+            _activePort = port;
+            if (port == 0)
+            {
+                ReportStartupFailure("找不到可绑定的端口，请检查监听地址与端口设置，再从托盘重启。");
+                return;
+            }
+            if (port != _settings.port)
+                WriteLog(string.Format("[INFO] 端口 {0} 已被占用，自动切换至 {1}。", _settings.port, port));
 
             var extraArgs = string.IsNullOrWhiteSpace(_settings.extraArgs) ? "" : " " + _settings.extraArgs.Trim();
             var dshArgs = string.Format("--profile {0} --no-open --host {1} --port {2}{3}",
-                QuoteIfNeeded(_settings.profile), TraySettings.FormatHostForBindArg(_settings.host), _activePort, extraArgs);
-
+                QuoteIfNeeded(profile), TraySettings.FormatHostForBindArg(host), port, extraArgs);
             var psi = BuildDshStartInfo(dshArgs);
             if (psi == null)
             {
-                const string err = "未找到 node.exe 或全局 @deepseek-ai/dsh（或启动参数包含非法字符），请检查环境与配置。";
-                WriteLog("[ERROR] " + err);
-                UpdateStatus("启动失败", err, Color.FromArgb(239, 68, 68));
-                ShowLocalToast("error", "启动失败", err);
-                OpenNativeTerminalLog();
+                ReportStartupFailure("无法启动 dsh，请检查 Node.js、全局 @deepseek-ai/dsh 及启动参数。详情见托盘运行日志。");
                 return;
             }
-
-            psi.EnvironmentVariables["DSH_LITE_LAUNCHER"] = "1";
-            psi.EnvironmentVariables["DSH_LITE_IPC_SECRET"] = _ipcSecret;
-
-            WriteLog(string.Format("[INFO] 正在后台启动: \"{0}\" {1}", psi.FileName, psi.Arguments));
-            UpdateStatus("正在启动", "正在后台启动 " + _activeUrl + " ...", Color.FromArgb(148, 163, 184));
+            psi.EnvironmentVariables["DSH_DESK_LAUNCHER"] = "1";
+            psi.EnvironmentVariables["DSH_DESK_IPC_SECRET"] = _ipcSecret;
+            WriteLog(string.Format("[INFO] 正在后台启动 dsh，Profile: {0}，端口: {1}", profile, port));
+            UpdateStatus("正在启动", "正在等待 dsh Web 服务就绪...", Color.FromArgb(148, 163, 184));
 
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (s, e) =>
             {
-                if (e.Data == null) return;
-                if (TryHandleProtocolLine(e.Data)) return;
-                TryCaptureWebUrl(e.Data);
-                WriteLog(e.Data);
+                if (e.Data == null || generation != Volatile.Read(ref _dshGeneration)) return;
+                if (TryHandleProtocolLine(e.Data, generation)) return;
+                var line = e.Data;
+                if (!_isReady)
+                {
+                    Uri url;
+                    if (line.IndexOf('\x1B') >= 0) line = AnsiRegex.Replace(line, "");
+                    if (TraySettings.TryGetAnnouncedUrl(line.Trim(), host, port, out url))
+                        RunForService(generation, () =>
+                        {
+                            if (_isReady || IsProcessExitedSafe(proc)) return;
+                            ServiceReady(url);
+                        });
+                }
+                WriteLog(line);
             };
             proc.ErrorDataReceived += (s, e) =>
             {
-                if (e.Data == null) return;
-                TryCaptureWebUrl(e.Data);
-                WriteLog("[stderr] " + e.Data);
+                if (e.Data != null && generation == Volatile.Read(ref _dshGeneration)) WriteLog("[stderr] " + e.Data);
             };
+            proc.Exited += (s, e) => RunForService(generation, () =>
+            {
+                var message = "dsh 已退出（退出码 " + proc.ExitCode + "），可从托盘查看日志或重启服务。";
+                StopDshProcess();
+                _startupError = message;
+                WriteLog("[WARN] " + message);
+                UpdateStatus("已停止", message, Color.FromArgb(239, 68, 68));
+                if (_mainWindow != null) _mainWindow.SetStartupError(message);
+                ShowLocalToast("error", "后台服务已停止", message);
+            });
 
-            var job = new ProcessJob();
             try
             {
+                _job = new ProcessJob();
+                _dshProcess = proc;
                 proc.Start();
-                job.AddProcess(proc);
+                if (!_job.AddProcess(proc))
+                    throw new InvalidOperationException("无法将 dsh 加入进程作业。");
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
+                _startupTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+                _startupTimer.Tick += (s, e) =>
+                {
+                    CancelStartupTimer();
+                    ReportStartupFailure("等待 dsh 输出 Web 就绪地址超时。请从托盘查看运行日志。");
+                };
+                _startupTimer.Start();
             }
             catch (Exception ex)
             {
-                job.Dispose();
-                WriteLog("[ERROR] 启动进程失败: " + ex.Message);
-                UpdateStatus("启动失败", "启动失败: " + ex.Message, Color.FromArgb(239, 68, 68));
-                OpenNativeTerminalLog();
-                return;
+                StopDshProcess();
+                proc.Dispose();
+                ReportStartupFailure("启动进程失败: " + ex.Message);
             }
-
-            _job = job;
-            _dshProcess = proc;
-
-            proc.Exited += (s, e) =>
-            {
-                if (_isExiting || dshGen != Volatile.Read(ref _dshGeneration) || !ReferenceEquals(_dshProcess, proc)) return;
-                _isReady = false;
-                int code = -1;
-                try { code = proc.ExitCode; } catch { }
-                WriteLog("[WARN] dsh 进程已退出，退出码: " + code);
-                UpdateStatus("已停止", "dsh 已退出 (退出码 " + code + ")，可右键托盘重启。", Color.FromArgb(239, 68, 68));
-                ShowLocalToast("error", "后台服务已停止", "dsh 进程意外退出（退出码 " + code + "），请右键托盘查看日志。");
-            };
-
-            var startedProc = proc;
-            var targetHost = _settings.host;
-            var targetPort = _activePort;
-            var waitThread = new Thread(() => WaitUntilReady(startedProc, dshGen, targetHost, targetPort, autoOpenWindow)) { IsBackground = true };
-            waitThread.Start();
         }
 
         private ProcessStartInfo BuildDshStartInfo(string dshArgs)
@@ -755,227 +859,77 @@ namespace DshLite
             catch (InvalidOperationException) { return true; }
         }
 
-        private void WaitUntilReady(Process proc, int dshGen, string host, int port, bool autoOpenWindow)
+        private void NavigateWindowIfNeeded()
         {
-            var deadline = DateTime.UtcNow.AddSeconds(60);
-            DateTime? portOpenSince = null;
-
-            while (!_isExiting && dshGen == Volatile.Read(ref _dshGeneration) && ReferenceEquals(_dshProcess, proc) && DateTime.UtcNow < deadline)
-            {
-                if (IsProcessExitedSafe(proc)) return;
-
-                if (IsPortListening(host, port))
-                {
-                    if (portOpenSince == null) portOpenSince = DateTime.UtcNow;
-
-                    if (_detectedUrl != null || (DateTime.UtcNow - portOpenSince.Value).TotalSeconds >= 3.0)
-                    {
-                        if (_isExiting || dshGen != Volatile.Read(ref _dshGeneration) || !ReferenceEquals(_dshProcess, proc)) return;
-                        _isReady = true;
-                        var displayUrl = TraySettings.BuildHttpOrigin(host, port);
-                        var hasToken = _detectedUrl != null && _detectedUrl.IndexOf("token=", StringComparison.OrdinalIgnoreCase) >= 0;
-                        WriteLog(string.Format("[INFO] dsh Web 服务已就绪: {0} (鉴权令牌: {1})", displayUrl, hasToken ? "已捕获" : "无"));
-                        UpdateStatus(
-                            string.Format("运行中 · {0}", port),
-                            string.Format("运行中 | Profile: {0} | {1}", _settings.profile, displayUrl),
-                            Color.FromArgb(34, 197, 94));
-
-                        RunOnUi(() =>
-                        {
-                            if (_isExiting || dshGen != Volatile.Read(ref _dshGeneration)) return;
-                            if (_mainWindow != null && !_mainWindow.IsDisposed)
-                            {
-                                _mainWindow.NavigateTo(GetTargetNavigationUrl(), true, _savedDraft);
-                                _savedDraft = null;
-                            }
-                            else if (autoOpenWindow) ShowOrRestoreMainWindow();
-                        });
-
-                        NativeUi.TrimMemory();
-                        return;
-                    }
-                }
-                Thread.Sleep(200);
-            }
-
-            if (!_isExiting && dshGen == Volatile.Read(ref _dshGeneration) && ReferenceEquals(_dshProcess, proc) && !IsProcessExitedSafe(proc))
-            {
-                WriteLog("[WARN] 等待服务监听超时，请查看日志。");
-                UpdateStatus("启动超时", "等待端口监听超时，请查看日志。", Color.FromArgb(245, 158, 11));
-                RunOnUi(OpenNativeTerminalLog);
-            }
-        }
-
-        private bool IsMatchingOriginUrl(string url)
-        {
-            if (string.IsNullOrEmpty(url)) return false;
-            Uri uri;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return false;
-            return (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-                   uri.Port == _activePort &&
-                   TraySettings.IsLocalHost(uri.Host, _settings.host);
-        }
-
-        private string GetTargetNavigationUrl()
-        {
-            if (_hasAuthedOnce && IsMatchingOriginUrl(_lastPageUrl))
-            {
-                return _lastPageUrl;
-            }
-            return _activeUrl;
+            if (!_windowNeedsNavigation || !_isReady) return;
+            _windowNeedsNavigation = false;
+            var target = TraySettings.IsSameWebOrigin(_serviceUri, _lastPageUrl) ? _lastPageUrl : _serviceUri.AbsoluteUri;
+            _mainWindow.NavigateTo(_serviceUri, target);
         }
 
         private void ShowOrRestoreMainWindow()
         {
-            ClearPendingAttentionIfReady();
-
-            CancelDeferredTrim();
             if (_mainWindow == null || _mainWindow.IsDisposed)
             {
-                // Lazy-load splash PNG only while opening a window; LiteSplashPanel disposes it on WebView2 reveal
-                var splashPng = TryLoadImageUnlocked(_appPngPath);
-                string initSubtitle = _isReady
-                    ? "正在加载界面..."
-                    : (IsProcessExitedSafe(_dshProcess) ? "后台服务已停止，请右键托盘重启" : "正在启动本地服务...");
-                _mainWindow = new MainWebWindow(
-                    _appIcon,
-                    _appIconPath,
-                    splashPng,
-                    _webViewDataDir,
-                    _settings.host,
-                    () => _settings.releaseOnClose,
-                    () => _settings.ResolveDarkMode(),
-                    WriteLog,
-                    HandleMainWindowClosedToTray,
-                    () => { _hasAuthedOnce = true; },
-                    ownsPixelPng: true,
-                    initialSubtitle: initSubtitle);
-            }
-            else
-            {
-                _mainWindow.CancelPendingCloseToTray();
-            }
-
-            if (_isReady && !string.IsNullOrEmpty(_activeUrl))
-            {
-                var draft = _savedDraft;
-                _savedDraft = null;
-                _mainWindow.NavigateTo(GetTargetNavigationUrl(), false, draft);
-            }
-
-            _mainWindow.RestoreAndFocus();
-        }
-
-        private void HandleMainWindowClosedToTray(string capturedUrl, string capturedDraft, bool releaseMemory)
-        {
-            if (IsMatchingOriginUrl(capturedUrl))
-                _lastPageUrl = capturedUrl;
-            if (!string.IsNullOrEmpty(capturedDraft)) _savedDraft = capturedDraft;
-
-            if (releaseMemory)
-            {
-                ReleaseMainWindow();
-            }
-        }
-
-        private void CancelDeferredTrim()
-        {
-            if (_deferredTrimTimer != null)
-            {
-                _deferredTrimTimer.Stop();
-                _deferredTrimTimer.Dispose();
-                _deferredTrimTimer = null;
-            }
-        }
-
-        private void ScheduleDeferredTrim()
-        {
-            CancelDeferredTrim();
-            if (_isExiting) return;
-            _deferredTrimTimer = new System.Windows.Forms.Timer { Interval = 2000 };
-            _deferredTrimTimer.Tick += (s, e) =>
-            {
-                CancelDeferredTrim();
-                if (!_isExiting && (_mainWindow == null || _mainWindow.IsDisposed))
+                var window = new MainWebWindow(
+                    _appIcon, _appIconPath, TryLoadImageUnlocked(_appPngPath), _webViewDataDir,
+                    () => _settings.releaseOnClose, () => _settings.ResolveDarkMode(), WriteLog,
+                    ownsPixelPng: true, initialSubtitle: _isReady ? "正在加载界面..." : "正在启动本地服务...");
+                _mainWindow = window;
+                window.BrowserFailed += () => RecoverWindow(window);
+                _windowNeedsNavigation = true;
+                if (_startupError != null) window.SetStartupError(_startupError);
+                window.FormClosing += (s, e) =>
                 {
-                    NativeUi.TrimMemory();
-                }
-            };
-            _deferredTrimTimer.Start();
+                    if (_isExiting || !_isReady) return;
+                    var url = window.CurrentPageUrl;
+                    if (TraySettings.IsSameWebOrigin(_serviceUri, url)) _lastPageUrl = url;
+                };
+                window.FormClosed += (s, e) =>
+                {
+                    if (ReferenceEquals(_mainWindow, window)) _mainWindow = null;
+                    if (!_isExiting) WriteLog("[INFO] 已关闭前端窗口，dsh 后台服务继续运行。");
+                };
+            }
+
+            NavigateWindowIfNeeded();
+            _mainWindow.RestoreAndFocus();
         }
 
         private void ReleaseMainWindow()
         {
-            if (_mainWindow != null && !_mainWindow.IsDisposed)
-            {
-                _mainWindow.ForceClose();
-                _mainWindow.Dispose();
-                _mainWindow = null;
-                NativeUi.TrimMemory();
-                ScheduleDeferredTrim();
-                WriteLog("[INFO] 已立即释放 WebView2 界面内存，dsh 后台服务继续运行。");
-            }
+            if (_mainWindow != null && !_mainWindow.IsDisposed) _mainWindow.ForceClose();
         }
 
-        private static int FindAvailablePort(string host, int preferredPort)
+        internal static int FindAvailablePort(string host, int preferredPort)
         {
+            var bindHost = TraySettings.FormatHostForBindArg(host);
+            IPAddress ip;
+            if (!IPAddress.TryParse(bindHost, out ip))
+            {
+                try
+                {
+                    var addresses = Dns.GetHostAddresses(bindHost);
+                    ip = Array.Find(addresses, address => address.AddressFamily == AddressFamily.InterNetwork)
+                        ?? Array.Find(addresses, address => address.AddressFamily == AddressFamily.InterNetworkV6);
+                }
+                catch (SocketException) { return 0; }
+                catch (ArgumentException) { return 0; }
+                if (ip == null) return 0;
+            }
             for (int port = preferredPort; port < preferredPort + 30 && port <= 65535; port++)
             {
-                if (!IsPortListening(host, port) && CanBindPort(host, port)) return port;
-            }
-            return preferredPort;
-        }
-
-        private static bool CanBindPort(string host, int port)
-        {
-            TcpListener listener = null;
-            try
-            {
-                IPAddress ip;
-                if (!IPAddress.TryParse(TraySettings.NormalizeConnectHost(host), out ip)) ip = IPAddress.Loopback;
-                listener = new TcpListener(ip, port);
-                listener.Start();
-                return true;
-            }
-            catch { return false; }
-            finally { if (listener != null) { try { listener.Stop(); } catch { } } }
-        }
-
-        private static bool IsPortListening(string host, int port)
-        {
-            try
-            {
-                var connectHost = TraySettings.NormalizeConnectHost(host);
-                IPAddress singleIp;
-                if (IPAddress.TryParse(connectHost, out singleIp))
+                var listener = new TcpListener(ip, port);
+                try
                 {
-                    return TryConnectAddress(singleIp, port);
+                    listener.ExclusiveAddressUse = true;
+                    listener.Start();
+                    return port;
                 }
-
-                var addrs = Dns.GetHostAddresses(connectHost);
-                for (int i = 0; i < addrs.Length; i++)
-                {
-                    if (TryConnectAddress(addrs[i], port)) return true;
-                }
-                return false;
+                catch (SocketException) { }
+                finally { listener.Stop(); }
             }
-            catch { return false; }
-        }
-
-        private static bool TryConnectAddress(IPAddress addr, int port)
-        {
-            try
-            {
-                using (var client = new TcpClient(addr.AddressFamily))
-                {
-                    var result = client.BeginConnect(addr, port, null, null);
-                    var ok = result.AsyncWaitHandle.WaitOne(TimeSpan.FromMilliseconds(200));
-                    if (!ok) return false;
-                    client.EndConnect(result);
-                    return true;
-                }
-            }
-            catch { return false; }
+            return 0;
         }
 
         private static string EscapePsSingleQuoted(string value)
@@ -1011,23 +965,23 @@ namespace DshLite
                 }
 
                 string script =
-                    "$Host.UI.RawUI.WindowTitle = 'DeepSeek Harness · 运行日志'\n" +
+                    "$Host.UI.RawUI.WindowTitle = 'DSH Desk · 运行日志'\n" +
                     "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)\n" +
                     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n" +
                     "$OutputEncoding = [Text.UTF8Encoding]::new($false)\n" +
                     "$logPath = " + EscapePsSingleQuoted(_logFilePath) + "\n" +
                     "$statusText = " + EscapePsSingleQuoted(_statusDetail) + "\n" +
                     "Write-Host ''\n" +
-                    "Write-Host '  DeepSeek Harness · 运行日志' -ForegroundColor White\n" +
+                    "Write-Host '  DSH Desk · 运行日志' -ForegroundColor White\n" +
                     "Write-Host ('  ' + $statusText) -ForegroundColor DarkGray\n" +
                     "Write-Host ('  ' + $logPath + '  (关闭本终端窗口不影响后台服务)') -ForegroundColor DarkGray\n" +
                     "Write-Host ('  ' + ('-' * 72)) -ForegroundColor DarkGray\n" +
-                    "Get-Content -Path $logPath -Encoding UTF8 -Tail 200 -Wait | ForEach-Object {\n" +
+                    "Get-Content -LiteralPath $logPath -Encoding UTF8 -Tail 200 -Wait | ForEach-Object {\n" +
                     "  $line = $_\n" +
                     "  if ($line -match '\\[(ERROR|stderr)\\]') { Write-Host $line -ForegroundColor Red }\n" +
                     "  elseif ($line -match '\\[WARN\\]') { Write-Host $line -ForegroundColor Yellow }\n" +
                     "  elseif ($line -match '\\[NOTIFY\\]') { Write-Host $line -ForegroundColor Green }\n" +
-                    "  elseif ($line -match '\\[(INFO|dsh-lite)\\]') { Write-Host $line -ForegroundColor Gray }\n" +
+                    "  elseif ($line -match '\\[(INFO|dsh-desk)\\]') { Write-Host $line -ForegroundColor Gray }\n" +
                     "  else { Write-Host $line }\n" +
                     "}\n";
 
@@ -1041,7 +995,7 @@ namespace DshLite
                     psi = new ProcessStartInfo
                     {
                         FileName = wtExe,
-                        Arguments = "-w new new-tab --title \"DeepSeek Harness · 运行日志\" --suppressApplicationTitle powershell.exe " + psArgs,
+                        Arguments = "-w new new-tab --title \"DSH Desk · 运行日志\" --suppressApplicationTitle powershell.exe " + psArgs,
                         UseShellExecute = false
                     };
                 }
@@ -1062,17 +1016,53 @@ namespace DshLite
             }
         }
 
+        private void ReloadWindow()
+        {
+            ReleaseMainWindow();
+            ShowOrRestoreMainWindow();
+        }
+
+        private void RecoverWindow(MainWebWindow window)
+        {
+            if (_isExiting || !_isReady || window != _mainWindow || window.IsDisposed) return;
+            var reopen = window.Visible && window.WindowState != FormWindowState.Minimized;
+            ReleaseMainWindow();
+            if (!reopen) return;
+            if ((DateTime.UtcNow - _lastRecovery).TotalSeconds < 30)
+            {
+                ShowLocalToast("error", "界面连续异常", "后台服务仍在运行。请从托盘重新加载界面。");
+                return;
+            }
+            _lastRecovery = DateTime.UtcNow;
+            ShowOrRestoreMainWindow();
+        }
+
+        private bool ConfirmInterrupt(string action)
+        {
+            if (_bridge != null || !_isReady || (_activeTurns == 0 && _pendingRequests.Count == 0)) return true;
+            string prompt = string.Format("有 {0} 个进行中的会话和 {1} 项待处理请求。{2}将中断当前任务，是否继续？",
+                _activeTurns, _pendingRequests.Count, action);
+            return MessageBox.Show(prompt, "DSH Desk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
         private void RestartDsh()
         {
+            if (_bridge != null || !ConfirmInterrupt("重启服务")) return;
             WriteLog("[INFO] 正在重启 dsh 服务...");
-            bool shouldShow = _mainWindow != null && !_mainWindow.IsDisposed && _mainWindow.Visible;
-            StartDsh(shouldShow);
+            StartDsh();
         }
 
         private void StopDshProcess()
         {
             Interlocked.Increment(ref _dshGeneration);
+            CancelStartupTimer();
             _isReady = false;
+            if (_bridge != null) { _bridge.Dispose(); _bridge = null; }
+            _activeTurns = 0;
+            _pendingRequests.Clear();
+            _sendingDecisions.Clear();
+            if (!_isExiting && _dshGeneration > 1) _toasts.CloseAll();
             var job = _job;
             _job = null;
             if (job != null) { try { job.Dispose(); } catch { } }
@@ -1092,15 +1082,15 @@ namespace DshLite
             _isExiting = true;
 
             try { SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged; } catch { }
-            WriteLog("[INFO] 正在停止 dsh 服务并退出...");
+            WriteLog(_bridge == null ? "[INFO] 正在停止 dsh 服务并退出..." : "[INFO] 正在断开终端连接并退出...");
             _toasts.Dispose();
             if (_activePopup != null && !_activePopup.IsDisposed) { try { _activePopup.Close(); } catch { } }
-            if (_mainWindow != null) { try { _mainWindow.ForceClose(); _mainWindow.Dispose(); } catch { } _mainWindow = null; }
+            ReleaseMainWindow();
 
             StopDshProcess();
             try { _stopSignal.Set(); } catch { }
 
-            CancelDeferredTrim();
+            if (_signalThread != null) _signalThread.Join(1000);
             if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
             if (_uiInvoker != null) { _uiInvoker.Dispose(); }
             if (_traySmallIcon != null && !ReferenceEquals(_traySmallIcon, _appIcon)) _traySmallIcon.Dispose();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
-import { loadSettings, saveSettings } from "../lib/defaults.js";
+import { isValidProfile, loadSettings } from "../lib/defaults.js";
 import {
   ensureTrayExecutable,
   getRuntimeStatus,
@@ -17,24 +17,24 @@ const VALID_SUBCOMMANDS = new Set([
   "install-shortcuts",
   "remove-shortcuts",
   "status",
-  "stop"
+  "stop",
+  "release"
 ]);
 
-const PROFILE_RE = /^[a-zA-Z0-9._-]+$/;
-
 function printHelp() {
-  console.log(`dsh-lite - Lightweight Windows WebView2 tray shell for DeepSeek Harness
+  console.log(`dsh-desk - Lightweight Windows WebView2 tray shell for DeepSeek Harness
 
 Usage:
-  dsh-lite [start] [options]  Build (if needed) and launch the tray shell
-  dsh-lite build              Build or rebuild ~/.dsh/dsh-lite/DshLite.exe
-  dsh-lite install-shortcuts  Create Start Menu & Windows Startup shortcuts
-  dsh-lite remove-shortcuts   Remove Start Menu, Startup, and Desktop shortcuts
-  dsh-lite status             Print runtime, shortcut, and settings status
-  dsh-lite stop               Stop the running tray shell cleanly
+  dsh-desk [start] [options]  Build (if needed) and launch the tray shell
+  dsh-desk build              Build or rebuild ~/.dsh/dsh-desk/DshDesk.exe
+  dsh-desk install-shortcuts  Create Start Menu & Windows Startup shortcuts
+  dsh-desk remove-shortcuts   Remove Start Menu, Startup, and Desktop shortcuts
+  dsh-desk status             Print runtime, shortcut, and settings status
+  dsh-desk release            Release the window and keep dsh running
+  dsh-desk stop               Stop the tray and only the service it started
 
 Options:
-  --no-open, --silent         Force silent start in system tray (zero WebView2 RAM)
+  --no-open, --silent         Start in the tray without opening a WebView
   --startup                   Mark launch as Windows login startup (follows silentStart)
   --profile <name>            Override DSH profile (default: from settings.json)
   --desktop                   Also create Desktop shortcut with install-shortcuts
@@ -43,7 +43,7 @@ Options:
 }
 
 function fail(message) {
-  console.error(`[dsh-lite] ${message}`);
+  console.error(`[dsh-desk] ${message}`);
   process.exit(1);
 }
 
@@ -51,7 +51,7 @@ function signalRunningTray(signalFlag, profileArgs = []) {
   const exePath = getTrayExePath();
   const actionWord = signalFlag === "--release" ? "release" : "stop";
   if (!fs.existsSync(exePath)) {
-    console.log(`dsh-lite executable not found; nothing to ${actionWord}.`);
+    console.log(`dsh-desk executable not found; nothing to ${actionWord}.`);
     return;
   }
   const res = spawnSync(exePath, [...profileArgs, signalFlag], {
@@ -60,17 +60,17 @@ function signalRunningTray(signalFlag, profileArgs = []) {
     encoding: "utf8"
   });
   if (res.error) {
-    fail(`Failed to ${actionWord} dsh-lite: ${res.error.message}`);
+    fail(`Failed to ${actionWord} dsh-desk: ${res.error.message}`);
   }
   if (res.status !== 0) {
     const detail = (res.stderr || res.stdout || "").trim();
     fail(
       detail
-        ? `dsh-lite ${signalFlag} exited with code ${res.status}: ${detail}`
-        : `dsh-lite ${signalFlag} exited with code ${res.status}`
+        ? `dsh-desk ${signalFlag} exited with code ${res.status}: ${detail}`
+        : `dsh-desk ${signalFlag} exited with code ${res.status}`
     );
   }
-  console.log(`Sent ${actionWord} signal to running dsh-lite.`);
+  console.log(`Sent ${actionWord} signal to running dsh-desk.`);
 }
 
 async function main() {
@@ -85,7 +85,7 @@ async function main() {
   if (args[0] && !args[0].startsWith("-")) {
     cmd = args[0];
     if (!VALID_SUBCOMMANDS.has(cmd)) {
-      fail(`Unknown command: "${cmd}". Run "dsh-lite --help" for usage.`);
+      fail(`Unknown command: "${cmd}". Run "dsh-desk --help" for usage.`);
     }
     restArgs = args.slice(1);
   }
@@ -115,7 +115,7 @@ async function main() {
     }
     const res = await ensureTrayExecutable({ force: true });
     if (res.pendingRestart) {
-      console.warn(`Compiled update staged (DshLite.exe is currently running). Stop it first, then rebuild: ${res.exePath}`);
+      console.warn(`Compiled update staged (DshDesk.exe is currently running). Stop it first, then rebuild: ${res.exePath}`);
       process.exitCode = 2;
     } else {
       console.log(`Built tray shell: ${res.exePath}`);
@@ -154,13 +154,7 @@ async function main() {
     return;
   }
 
-  if (cmd === "stop") {
-    if (restArgs.length > 0) {
-      fail(`Unknown argument for "stop": ${restArgs[0]}`);
-    }
-    signalRunningTray("--stop");
-    return;
-  }
+  if (cmd === "stop" || cmd === "release") restArgs = ["--" + cmd, ...restArgs];
 
   // Default ("start"): validate flags, build if needed, and launch tray shell
   const passArgs = [];
@@ -177,13 +171,13 @@ async function main() {
       signalFlag = a;
     } else if (a === "--profile" || a.startsWith("--profile=")) {
       const val = a === "--profile" ? restArgs[++i] : a.slice("--profile=".length);
-      if (typeof val !== "string" || !val.trim() || val.startsWith("-") || !PROFILE_RE.test(val.trim())) {
+      if (!isValidProfile(val) || val.trim().startsWith("-")) {
         fail('Invalid or missing value for "--profile". Expected alphanumeric, ".", "_", or "-".');
       }
       pendingProfile = val.trim();
       passArgs.push("--profile", pendingProfile);
     } else {
-      fail(`Unknown option or argument: ${a}. Run "dsh-lite --help" for usage.`);
+      fail(`Unknown option or argument: ${a}. Run "dsh-desk --help" for usage.`);
     }
   }
 
@@ -195,15 +189,11 @@ async function main() {
     return;
   }
 
-  if (pendingProfile !== null) {
-    saveSettings({ profile: pendingProfile });
-  }
-
   const res = await launchTrayProcess(passArgs);
-  console.log(`Launched dsh-lite (PID ${res.pid}): ${res.exePath}`);
+  console.log(`Launched dsh-desk (PID ${res.pid}): ${res.exePath}`);
 }
 
 main().catch((err) => {
-  console.error("[dsh-lite]", err instanceof Error ? err.message : String(err));
+  console.error("[dsh-desk]", err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

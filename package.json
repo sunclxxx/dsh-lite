@@ -1,8 +1,8 @@
 {
-  "name": "dsh-lite",
-  "displayName": "DSH Lite",
-  "version": "1.0.0",
-  "description": "Lightweight Windows WebView2 tray shell & native Windows notifications with inline Allow/Reject approvals for DeepSeek Harness — releases frontend RAM immediately on close while keeping background tasks alive.",
+  "name": "dsh-desk",
+  "displayName": "DSH Desk",
+  "version": "2.0.0",
+  "description": "DSH Desk brings DeepSeek Harness Web to Windows with a tray window, hidden terminal, optional server reuse and native approval notifications.",
   "author": "sunclxxx",
   "repository": {
     "type": "git",
@@ -29,7 +29,7 @@
   },
   "main": "lib/index.js",
   "bin": {
-    "dsh-lite": "bin/dsh-lite.js"
+    "dsh-desk": "bin/dsh-desk.js"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -56,10 +56,11 @@
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
+    "docs/desktop-review.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test test",
-    "start": "node bin/dsh-lite.js"
+    "start": "node bin/dsh-desk.js"
   }
 }
