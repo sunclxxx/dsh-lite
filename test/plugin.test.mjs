@@ -5,16 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 
-const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-plugin-test-"));
+const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-plugin-test-"));
 const prevEnv = {
   DSH_HOME: process.env.DSH_HOME,
-  DSH_DESK_LAUNCHER: process.env.DSH_DESK_LAUNCHER,
-  DSH_DESK_IPC_SECRET: process.env.DSH_DESK_IPC_SECRET
+  DSH_WEBDESK_LAUNCHER: process.env.DSH_WEBDESK_LAUNCHER,
+  DSH_WEBDESK_IPC_SECRET: process.env.DSH_WEBDESK_IPC_SECRET
 };
 
 process.env.DSH_HOME = tmpHome;
-process.env.DSH_DESK_LAUNCHER = "1";
-process.env.DSH_DESK_IPC_SECRET = "test-secret-64-bytes-token";
+process.env.DSH_WEBDESK_LAUNCHER = "1";
+process.env.DSH_WEBDESK_IPC_SECRET = "test-secret-64-bytes-token";
 
 const { apply } = await import("../lib/index.js");
 const {
@@ -32,19 +32,19 @@ const origWrite = process.stdout.write.bind(process.stdout);
 
 process.stdout.write = (chunk, ...rest) => {
   const text = String(chunk);
-  if (text.startsWith("__DSH_DESK_NOTIFY__ ")) {
-    capturedNotify.push(JSON.parse(text.slice("__DSH_DESK_NOTIFY__ ".length).trim()));
+  if (text.startsWith("__DSH_WEBDESK_NOTIFY__ ")) {
+    capturedNotify.push(JSON.parse(text.slice("__DSH_WEBDESK_NOTIFY__ ".length).trim()));
     return true;
   }
-  if (text.startsWith("__DSH_DESK_CONFIG__ ")) {
-    capturedConfig.push(JSON.parse(text.slice("__DSH_DESK_CONFIG__ ".length).trim()));
+  if (text.startsWith("__DSH_WEBDESK_CONFIG__ ")) {
+    capturedConfig.push(JSON.parse(text.slice("__DSH_WEBDESK_CONFIG__ ".length).trim()));
     return true;
   }
-  if (text.startsWith("__DSH_DESK_DISMISS__ ")) {
-    capturedDismiss.push(JSON.parse(text.slice("__DSH_DESK_DISMISS__ ".length).trim()));
+  if (text.startsWith("__DSH_WEBDESK_DISMISS__ ")) {
+    capturedDismiss.push(JSON.parse(text.slice("__DSH_WEBDESK_DISMISS__ ".length).trim()));
     return true;
   }
-  if (text.startsWith("[dsh-desk]")) return true;
+  if (text.startsWith("[dsh-webdesk]")) return true;
   return origWrite(chunk, ...rest);
 };
 
@@ -63,8 +63,8 @@ function createMockPlugin({
   launcher = "1",
   ipcSecret = "test-secret-64-bytes-token"
 } = {}) {
-  process.env.DSH_DESK_LAUNCHER = launcher;
-  process.env.DSH_DESK_IPC_SECRET = ipcSecret;
+  process.env.DSH_WEBDESK_LAUNCHER = launcher;
+  process.env.DSH_WEBDESK_IPC_SECRET = ipcSecret;
 
   const listeners = new Map();
   const settingsListeners = [];
@@ -140,7 +140,7 @@ function createMockPlugin({
   async function invokeApi(method, subPath, bodyObj, headers = {}) {
     const req = new EventEmitter();
     req.method = method;
-    req.url = `/dsh-desk/api${subPath}`;
+    req.url = `/dsh-webdesk/api${subPath}`;
     req.headers = headers;
     let statusCode = 0;
     let responseHeaders = {};
@@ -257,7 +257,7 @@ describe("Settings sanitization & atomic persistence", () => {
     assert.deepEqual(loadSettings(), DEFAULT_SETTINGS);
   });
 
-  it("reads v1 options on upgrade without replacing an existing Desk profile", () => {
+  it("reads v1 options on upgrade without replacing an existing WebDesk profile", () => {
     const legacy = path.join(tmpHome, "dsh-lite");
     fs.mkdirSync(legacy);
     const old = path.join(legacy, "settings.json");
@@ -268,6 +268,18 @@ describe("Settings sanitization & atomic persistence", () => {
     assert.equal(loadSettings().silentStart, "off");
     assert.equal(loadSettings().releaseOnClose, false);
     assert.equal(JSON.parse(fs.readFileSync(old)).silentStart, "always");
+  });
+
+  it("prefers the last Desk profile over Lite and preserves the original options when upgrading", () => {
+    for (const [dir, port] of [["dsh-lite", 3321], ["dsh-desk", 4432]]) {
+      fs.mkdirSync(path.join(tmpHome, dir));
+      fs.writeFileSync(path.join(tmpHome, dir, "settings.json"), JSON.stringify({ port, silentStart: "always" }));
+    }
+    assert.equal(loadSettings().port, 4432);
+    saveSettings({ port: 5553 });
+    assert.equal(loadSettings().silentStart, "always");
+    assert.equal(loadSettings().port, 5553);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmpHome, "dsh-desk", "settings.json"))).port, 4432);
   });
 
   it("saves settings atomically without leaving temporary files behind", () => {
@@ -297,7 +309,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
 
   it("preserves system theme against bare resolvedDark and syncs explicit modes", async () => {
     const harness = createMockPlugin();
-    assert.ok(harness.registeredRoute && harness.registeredRoute.path === "/dsh-desk/api");
+    assert.ok(harness.registeredRoute && harness.registeredRoute.path === "/dsh-webdesk/api");
 
     const keepSysRes = await harness.invokeApi("POST", "/theme", { resolvedDark: false });
     assert.equal(keepSysRes.status, 200);
@@ -328,7 +340,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
               type: "tool-call",
               id: "call-101",
               name: "pwsh",
-              arguments: JSON.stringify({ command: "pnpm test && git status", cwd: "C:/Users/demo/dsh-desk" })
+              arguments: JSON.stringify({ command: "pnpm test && git status", cwd: "C:/Users/demo/dsh-webdesk" })
             }
           ]
         }
@@ -374,7 +386,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
       "POST",
       "/decision",
       { requestId: approvalToast.requestId, decision: "allow" },
-      { "x-dsh-desk-secret": process.env.DSH_DESK_IPC_SECRET }
+      { "x-dsh-webdesk-secret": process.env.DSH_WEBDESK_IPC_SECRET }
     );
     assert.equal(okDecision.status, 200);
     assert.equal(okDecision.data.resolved, true);
@@ -426,7 +438,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
       "POST",
       "/decision",
       { requestId: planToast.requestId, decision: "reject" },
-      { "x-dsh-desk-secret": process.env.DSH_DESK_IPC_SECRET }
+      { "x-dsh-webdesk-secret": process.env.DSH_WEBDESK_IPC_SECRET }
     );
     const planAnswer = await planPromise;
     assert.deepEqual(planAnswer, { answers: [{ id: "plan-q", selected: ["暂不执行"] }] });
@@ -465,7 +477,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
       "POST",
       "/decision",
       { requestId: authToast.requestId, decision: "allow" },
-      { "x-dsh-desk-secret": process.env.DSH_DESK_IPC_SECRET }
+      { "x-dsh-webdesk-secret": process.env.DSH_WEBDESK_IPC_SECRET }
     );
     assert.deepEqual(await authIntentPromise, { answers: [{ id: "auth-q", selected: ["Allow once"] }] });
 
@@ -771,7 +783,7 @@ describe("Host plugin lifecycle, approvals, masking, and i18n", () => {
     assert.equal(capturedNotify.at(-1).badge, "max-tokens");
     assert.equal(capturedNotify.at(-1).title, "Output Limit Reached");
 
-    // Browser mode (DSH_DESK_LAUNCHER !== "1") must suppress approval/asked
+    // Browser mode (DSH_WEBDESK_LAUNCHER !== "1") must suppress approval/asked
     const browserHarness = createMockPlugin({ launcher: "0" });
     const browserSessionHandler = browserHarness.listeners.get("session/event")[0].fn;
     const beforeBrowser = capturedNotify.length;

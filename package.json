@@ -1,16 +1,16 @@
 {
-  "name": "dsh-desk",
-  "displayName": "DSH Desk",
-  "version": "2.0.0",
-  "description": "DSH Desk brings DeepSeek Harness Web to Windows with a tray window, hidden terminal, optional server reuse and native approval notifications.",
+  "name": "dsh-webdesk",
+  "displayName": "DSH WebDesk",
+  "version": "2.0.1",
+  "description": "DSH WebDesk brings the DeepSeek Harness Web UI to the Windows desktop with a hidden terminal, a lightweight tray window and native approval notifications.",
   "author": "sunclxxx",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sunclxxx/dsh-lite.git"
+    "url": "https://github.com/sunclxxx/dsh-webdesk.git"
   },
-  "homepage": "https://github.com/sunclxxx/dsh-lite#readme",
+  "homepage": "https://github.com/sunclxxx/dsh-webdesk#readme",
   "bugs": {
-    "url": "https://github.com/sunclxxx/dsh-lite/issues"
+    "url": "https://github.com/sunclxxx/dsh-webdesk/issues"
   },
   "keywords": [
     "dsh-plugin",
@@ -18,6 +18,8 @@
     "dsh",
     "windows",
     "webview2",
+    "webui",
+    "desktop",
     "tray",
     "notifications",
     "lightweight"
@@ -29,7 +31,7 @@
   },
   "main": "lib/index.js",
   "bin": {
-    "dsh-desk": "bin/dsh-desk.js"
+    "dsh-webdesk": "bin/dsh-webdesk.js"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -61,6 +63,6 @@
   ],
   "scripts": {
     "test": "node --test test",
-    "start": "node bin/dsh-desk.js"
+    "start": "node bin/dsh-webdesk.js"
   }
 }

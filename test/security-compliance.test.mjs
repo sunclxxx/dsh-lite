@@ -10,16 +10,16 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 
-const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-sec-test-"));
+const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-sec-test-"));
 const prevEnv = {
   DSH_HOME: process.env.DSH_HOME,
-  DSH_DESK_LAUNCHER: process.env.DSH_DESK_LAUNCHER,
-  DSH_DESK_IPC_SECRET: process.env.DSH_DESK_IPC_SECRET
+  DSH_WEBDESK_LAUNCHER: process.env.DSH_WEBDESK_LAUNCHER,
+  DSH_WEBDESK_IPC_SECRET: process.env.DSH_WEBDESK_IPC_SECRET
 };
 
 process.env.DSH_HOME = tmpHome;
-process.env.DSH_DESK_LAUNCHER = "1";
-process.env.DSH_DESK_IPC_SECRET = "sec-test-secret-token";
+process.env.DSH_WEBDESK_LAUNCHER = "1";
+process.env.DSH_WEBDESK_IPC_SECRET = "sec-test-secret-token";
 
 const { apply } = await import("../lib/index.js");
 
@@ -27,11 +27,11 @@ const origWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = (chunk, ...rest) => {
   const text = String(chunk);
   if (
-    text.startsWith("__DSH_DESK_NOTIFY__ ") ||
-    text.startsWith("__DSH_DESK_CONFIG__ ") ||
-    text.startsWith("__DSH_DESK_DISMISS__ ") ||
-    text.startsWith("__DSH_DESK_CMD__ ") ||
-    text.startsWith("[dsh-desk]")
+    text.startsWith("__DSH_WEBDESK_NOTIFY__ ") ||
+    text.startsWith("__DSH_WEBDESK_CONFIG__ ") ||
+    text.startsWith("__DSH_WEBDESK_DISMISS__ ") ||
+    text.startsWith("__DSH_WEBDESK_CMD__ ") ||
+    text.startsWith("[dsh-webdesk]")
   ) {
     return true;
   }
@@ -48,7 +48,7 @@ after(() => {
 });
 
 function createApiHarness({ allowAuth = true, ipcSecret = "sec-test-secret-token" } = {}) {
-  process.env.DSH_DESK_IPC_SECRET = ipcSecret;
+  process.env.DSH_WEBDESK_IPC_SECRET = ipcSecret;
   let registeredRoute = null;
   let authAllowed = allowAuth;
 
@@ -87,7 +87,7 @@ function createApiHarness({ allowAuth = true, ipcSecret = "sec-test-secret-token
   async function invokeRaw(method, subPath, rawBody, headers = {}) {
     const req = new EventEmitter();
     req.method = method;
-    req.url = `/dsh-desk/api${subPath}`;
+    req.url = `/dsh-webdesk/api${subPath}`;
     req.headers = headers;
     req.destroy = () => {};
     let statusCode = 0;
@@ -130,7 +130,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
     fs.mkdirSync(tmpHome, { recursive: true });
   });
 
-  it("rejects wrong or empty x-dsh-desk-secret on /decision without falling through to fence", async () => {
+  it("rejects wrong or empty x-dsh-webdesk-secret on /decision without falling through to fence", async () => {
     // Notice allowAuth=true: wrong or empty secret MUST still return 403!
     const harness = createApiHarness({ allowAuth: true });
 
@@ -138,7 +138,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
       "POST",
       "/decision",
       JSON.stringify({ requestId: "r1", decision: "allow" }),
-      { "x-dsh-desk-secret": "wrong-secret" }
+      { "x-dsh-webdesk-secret": "wrong-secret" }
     );
     assert.equal(wrongSecret.status, 403);
     assert.equal(wrongSecret.headers["Cache-Control"], "private, no-store");
@@ -148,7 +148,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
       "POST",
       "/decision",
       JSON.stringify({ requestId: "r1", decision: "allow" }),
-      { "x-dsh-desk-secret": "" }
+      { "x-dsh-webdesk-secret": "" }
     );
     assert.equal(emptySecret.status, 403);
 
@@ -158,7 +158,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
       "POST",
       "/decision",
       JSON.stringify({ requestId: "r1", decision: "allow" }),
-      { "x-dsh-desk-secret": "anything" }
+      { "x-dsh-webdesk-secret": "anything" }
     );
     assert.equal(rejectedWhenUnset.status, 403);
 
@@ -292,7 +292,7 @@ describe("HTTP API security, auth, CSRF, and validation", () => {
           {
             hostname: "127.0.0.1",
             port,
-            path: "/dsh-desk/api/settings",
+            path: "/dsh-webdesk/api/settings",
             method: "POST",
             headers: {
               "content-type": "application/json",

@@ -10,9 +10,9 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32.SafeHandles;
 
-namespace DshDesk
+namespace DshWebDesk
 {
-    // Only the process that started dsh owns its lifetime. Desk can join a
+    // Only the process that started dsh owns its lifetime. WebDesk can join a
     // terminal-owned server via a per-user descriptor and a local event pipe.
     internal sealed class WebBridge : IDisposable
     {
@@ -51,7 +51,7 @@ namespace DshDesk
             var serializer = new JavaScriptSerializer();
             var record = serializer.Deserialize<Record>(File.ReadAllText(file));
             if (record == null || record.pid <= 0 ||
-                !Regex.IsMatch(record.pipe ?? "", @"\Adsh-desk-[a-f0-9-]{36}\z") ||
+                !Regex.IsMatch(record.pipe ?? "", @"\Adsh-webdesk-[a-f0-9-]{36}\z") ||
                 !Regex.IsMatch(record.key ?? "", @"\A[a-f0-9]{64}\z")) return null;
             try
             {

@@ -8,7 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     internal sealed class TraySettings
     {
@@ -85,9 +85,12 @@ namespace DshDesk
         public static string GetInstanceKey(string runtimeDir, string profile)
         {
             var dir = Path.GetFullPath(runtimeDir).TrimEnd(Path.DirectorySeparatorChar);
-            var defaultDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh", "dsh-desk");
+            var defaultDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh", "dsh-webdesk");
             if (string.Equals(dir, defaultDir, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(profile, "web", StringComparison.OrdinalIgnoreCase)) return "web";
+            // Keep the 2.0.0 profile key stable for browser data and toast activation.
+            if (string.Equals(Path.GetFileName(dir), "dsh-webdesk", StringComparison.OrdinalIgnoreCase))
+                dir = Path.Combine(Path.GetDirectoryName(dir), "dsh-desk");
             using (var sha = SHA256.Create())
             {
                 var bytes = Encoding.UTF8.GetBytes(dir.ToUpperInvariant() + "\0" + profile.ToUpperInvariant());

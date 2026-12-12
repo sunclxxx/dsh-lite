@@ -13,14 +13,14 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     internal sealed class TrayAppContext : ApplicationContext
     {
-        private const string NotifyPrefix = "__DSH_DESK_NOTIFY__ ";
-        private const string ConfigPrefix = "__DSH_DESK_CONFIG__ ";
-        private const string CmdPrefix = "__DSH_DESK_CMD__ ";
-        private const string DismissPrefix = "__DSH_DESK_DISMISS__ ";
+        private const string NotifyPrefix = "__DSH_WEBDESK_NOTIFY__ ";
+        private const string ConfigPrefix = "__DSH_WEBDESK_CONFIG__ ";
+        private const string CmdPrefix = "__DSH_WEBDESK_CMD__ ";
+        private const string DismissPrefix = "__DSH_WEBDESK_DISMISS__ ";
 
         private const long MaxLogBytes = 2L * 1024 * 1024;
         private const int TrimKeepLogBytes = 200 * 1024;
@@ -57,7 +57,7 @@ namespace DshDesk
         private string _startupError;
         private bool _windowNeedsNavigation;
 
-        private DeskTrayPopup _activePopup;
+        private WebDeskTrayPopup _activePopup;
         private DateTime _popupClosedAt = DateTime.MinValue;
         private MainWebWindow _mainWindow;
         private ProcessJob _job;
@@ -89,16 +89,21 @@ namespace DshDesk
             _releaseSignal = releaseSignal;
             var key = TraySettings.GetInstanceKey(runtimeDir, settings.profile);
             _logFilePath = Path.Combine(_runtimeDir, string.Equals(settings.profile, "web", StringComparison.OrdinalIgnoreCase)
-                ? "dsh-desk.log" : "dsh-desk-" + key + ".log");
+                ? "dsh-webdesk.log" : "dsh-webdesk-" + key + ".log");
             try { if (File.Exists(_logFilePath)) _logBytesWritten = new FileInfo(_logFilePath).Length; }
             catch (IOException) { }
             _appPngPath = Path.Combine(_runtimeDir, "app-256.png");
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var dataRoot = Path.Combine(local, "DshDesk");
-            // Reuse an existing v1 profile without copying live browser databases.
-            if (key == "web" && !Directory.Exists(Path.Combine(dataRoot, "WebView2")) &&
-                Directory.Exists(Path.Combine(local, "DshLite", "WebView2"))) dataRoot = Path.Combine(local, "DshLite");
-            _webViewDataDir = key == "web" ? Path.Combine(dataRoot, "WebView2") : Path.Combine(dataRoot, key, "WebView2");
+            // Reuse the same profile when upgrading, without copying active browser databases.
+            var folder = key == "web" ? "WebView2" : Path.Combine(key, "WebView2");
+            _webViewDataDir = Path.Combine(local, "DshWebDesk", folder);
+            if (!Directory.Exists(_webViewDataDir))
+            {
+                var previous = Path.Combine(local, "DshDesk", folder);
+                var lite = Path.Combine(local, "DshLite", folder);
+                if (Directory.Exists(previous)) _webViewDataDir = previous;
+                else if (key == "web" && Directory.Exists(lite)) _webViewDataDir = lite;
+            }
 
             _appIconPath = ResolveIconPath();
             _appIcon = NativeUi.LoadManagedIcon(_appIconPath, 32) ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
@@ -110,7 +115,7 @@ namespace DshDesk
             _trayIcon = new NotifyIcon
             {
                 Icon = _traySmallIcon,
-                Text = "DSH Desk · 正在启动",
+                Text = "DSH WebDesk · 正在启动",
                 Visible = true
             };
 
@@ -255,7 +260,7 @@ namespace DshDesk
                 }
             };
 
-            _activePopup = new DeskTrayPopup(items, _settings.ResolveDarkMode());
+            _activePopup = new WebDeskTrayPopup(items, _settings.ResolveDarkMode());
             _activePopup.FormClosed += (s, e) =>
             {
                 _popupClosedAt = DateTime.UtcNow;
@@ -472,7 +477,7 @@ namespace DshDesk
             }
             if (!_sendingDecisions.Add(requestId)) return;
             var generation = _dshGeneration;
-            var endpoint = new Uri(_serviceUri, "/dsh-desk/api/decision");
+            var endpoint = new Uri(_serviceUri, "/dsh-webdesk/api/decision");
             var secret = _ipcSecret;
 
             ThreadPool.QueueUserWorkItem(_ =>
@@ -484,7 +489,7 @@ namespace DshDesk
                     req.Proxy = null;
                     req.AllowAutoRedirect = false;
                     req.ContentType = "application/json; charset=utf-8";
-                    req.Headers["X-Dsh-Desk-Secret"] = secret;
+                    req.Headers["X-Dsh-WebDesk-Secret"] = secret;
                     req.Timeout = 4000;
                     req.ReadWriteTimeout = 4000;
                     var json = new JavaScriptSerializer { MaxJsonLength = 4096 };
@@ -564,7 +569,7 @@ namespace DshDesk
                 _statusShort = shortStatus;
                 _statusDetail = detailStatus ?? shortStatus;
                 _statusDotColor = dotColor;
-                var tip = "DSH Desk · " + shortStatus;
+                var tip = "DSH WebDesk · " + shortStatus;
                 if (tip.Length > 63) tip = tip.Substring(0, 63);
                 _trayIcon.Text = tip;
             });
@@ -685,8 +690,8 @@ namespace DshDesk
                 ReportStartupFailure("无法启动 dsh，请检查 Node.js、全局 @deepseek-ai/dsh 及启动参数。详情见托盘运行日志。");
                 return;
             }
-            psi.EnvironmentVariables["DSH_DESK_LAUNCHER"] = "1";
-            psi.EnvironmentVariables["DSH_DESK_IPC_SECRET"] = _ipcSecret;
+            psi.EnvironmentVariables["DSH_WEBDESK_LAUNCHER"] = "1";
+            psi.EnvironmentVariables["DSH_WEBDESK_IPC_SECRET"] = _ipcSecret;
             WriteLog(string.Format("[INFO] 正在后台启动 dsh，Profile: {0}，端口: {1}", profile, port));
             UpdateStatus("正在启动", "正在等待 dsh Web 服务就绪...", Color.FromArgb(148, 163, 184));
 
@@ -965,14 +970,14 @@ namespace DshDesk
                 }
 
                 string script =
-                    "$Host.UI.RawUI.WindowTitle = 'DSH Desk · 运行日志'\n" +
+                    "$Host.UI.RawUI.WindowTitle = 'DSH WebDesk · 运行日志'\n" +
                     "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)\n" +
                     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n" +
                     "$OutputEncoding = [Text.UTF8Encoding]::new($false)\n" +
                     "$logPath = " + EscapePsSingleQuoted(_logFilePath) + "\n" +
                     "$statusText = " + EscapePsSingleQuoted(_statusDetail) + "\n" +
                     "Write-Host ''\n" +
-                    "Write-Host '  DSH Desk · 运行日志' -ForegroundColor White\n" +
+                    "Write-Host '  DSH WebDesk · 运行日志' -ForegroundColor White\n" +
                     "Write-Host ('  ' + $statusText) -ForegroundColor DarkGray\n" +
                     "Write-Host ('  ' + $logPath + '  (关闭本终端窗口不影响后台服务)') -ForegroundColor DarkGray\n" +
                     "Write-Host ('  ' + ('-' * 72)) -ForegroundColor DarkGray\n" +
@@ -981,7 +986,7 @@ namespace DshDesk
                     "  if ($line -match '\\[(ERROR|stderr)\\]') { Write-Host $line -ForegroundColor Red }\n" +
                     "  elseif ($line -match '\\[WARN\\]') { Write-Host $line -ForegroundColor Yellow }\n" +
                     "  elseif ($line -match '\\[NOTIFY\\]') { Write-Host $line -ForegroundColor Green }\n" +
-                    "  elseif ($line -match '\\[(INFO|dsh-desk)\\]') { Write-Host $line -ForegroundColor Gray }\n" +
+                    "  elseif ($line -match '\\[(INFO|dsh-webdesk)\\]') { Write-Host $line -ForegroundColor Gray }\n" +
                     "  else { Write-Host $line }\n" +
                     "}\n";
 
@@ -995,7 +1000,7 @@ namespace DshDesk
                     psi = new ProcessStartInfo
                     {
                         FileName = wtExe,
-                        Arguments = "-w new new-tab --title \"DSH Desk · 运行日志\" --suppressApplicationTitle powershell.exe " + psArgs,
+                        Arguments = "-w new new-tab --title \"DSH WebDesk · 运行日志\" --suppressApplicationTitle powershell.exe " + psArgs,
                         UseShellExecute = false
                     };
                 }
@@ -1042,7 +1047,7 @@ namespace DshDesk
             if (_bridge != null || !_isReady || (_activeTurns == 0 && _pendingRequests.Count == 0)) return true;
             string prompt = string.Format("有 {0} 个进行中的会话和 {1} 项待处理请求。{2}将中断当前任务，是否继续？",
                 _activeTurns, _pendingRequests.Count, action);
-            return MessageBox.Show(prompt, "DSH Desk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            return MessageBox.Show(prompt, "DSH WebDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 

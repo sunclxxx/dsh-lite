@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     internal static class NativeUi
     {

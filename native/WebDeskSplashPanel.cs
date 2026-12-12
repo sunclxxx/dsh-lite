@@ -4,10 +4,10 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Windows.Forms;
 
-namespace DshDesk
+namespace DshWebDesk
 {
-    // Lightweight loading splash docked directly beneath native DeskTitleBar
-    internal sealed class DeskSplashPanel : Panel
+    // Lightweight loading splash docked directly beneath native WebDeskTitleBar
+    internal sealed class WebDeskSplashPanel : Panel
     {
         private const int WM_NCHITTEST = 0x0084;
         private const int HTTRANSPARENT = -1;
@@ -22,7 +22,7 @@ namespace DshDesk
         private string _subtitle = "正在启动本地服务...";
         private float _phase;
 
-        public DeskSplashPanel(
+        public WebDeskSplashPanel(
             Icon icon,
             Image pixelAppPng,
             bool dark,
@@ -39,7 +39,7 @@ namespace DshDesk
 
             Dock = DockStyle.Fill;
             DoubleBuffered = true;
-            AccessibleName = "DSH Desk";
+            AccessibleName = "DSH WebDesk";
             AccessibleDescription = _subtitle;
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint |
@@ -151,7 +151,7 @@ namespace DshDesk
             using (var titleFont = new Font(NativeUi.UiFontName, 16.67f * _dpi, FontStyle.Bold, GraphicsUnit.Pixel))
             {
                 int tw = S(400);
-                NativeUi.DrawTextClean(g, "DSH Desk", titleFont,
+                NativeUi.DrawTextClean(g, "DSH WebDesk", titleFont,
                     new RectangleF(cx - tw / 2f, cy + S(12), tw, S(26)),
                     _pal.TextPrimary, StringAlignment.Center, StringAlignment.Center, true);
             }

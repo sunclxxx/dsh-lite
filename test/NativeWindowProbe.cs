@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     // Runs on a WinForms message loop with a disposable browser profile and no tray registration.
     internal static class NativeWindowProbe
@@ -71,6 +71,10 @@ namespace DshDesk
             Check(TraySettings.GetInstanceKey(dataDir, "a.b") != TraySettings.GetInstanceKey(dataDir, "a_b"),
                 "Distinct profiles need distinct instance keys");
 
+            Check(TraySettings.GetInstanceKey(System.IO.Path.Combine(dataDir, "dsh-webdesk"), "custom") ==
+                TraySettings.GetInstanceKey(System.IO.Path.Combine(dataDir, "dsh-desk"), "custom"),
+                "Renaming must preserve a custom profile's browser data and notification key");
+
             string target = service.AbsoluteUri;
             for (int cycle = 0; cycle < 2; cycle++)
             {
@@ -135,7 +139,7 @@ namespace DshDesk
                 {
                     try
                     {
-                        var service = new Uri(Environment.GetEnvironmentVariable("DSH_DESK_PROBE_URL"));
+                        var service = new Uri(Environment.GetEnvironmentVariable("DSH_WEBDESK_PROBE_URL"));
                         await Exercise(args[0], service, args.Length == 1);
                         result = 0;
                     }

@@ -1,6 +1,8 @@
-# DSH Desk 桌面体验与内存审查
+# DSH WebDesk 桌面体验与内存审查
 
 审查基线为 v1.0.0（9fcae79）。本次修改沿用 WinForms、WebView2 和隐藏的 dsh 子进程。这个结构能独立释放前端，也能让后台任务和通知通道继续工作。对日常内存最有影响的两个选择是关窗时是否保留 WebView，以及是否同时运行了终端版和托盘版两个后端。
+
+2.0.1 将项目更名为 DSH WebDesk。安装命令与路径使用新名称，以下两轮内存测试记录来自 2.0.0。
 
 ## 2.0.0 复测
 
@@ -47,7 +49,7 @@
 | 页面显示、最小化和关窗等路径强制执行两次全量 GC、等待终结器并压缩工作集。每次创建窗口还扫描磁盘缓存 | 移除这些操作。保留窗口时请求低内存目标和后台暂停。完全休眠时销毁控件，让运行时退出。保留磁盘缓存大小参数，恢复 WebView2 默认的进程与安全功能配置 |
 | 引用的进程未成功加入 Job Object 时仍当作启动成功。profile 名称可能映射到同一实例名，不同 profile 共用独占的浏览器目录 | 检查作业创建和分配结果。实例、浏览器目录按 DSH_HOME 和 profile 区分。默认 web 沿用旧目录，自定义 profile 原先共用的草稿需在升级前另存 |
 | WebView 权限按主机放行，未区分本服务与其他本地端口。并行审批可能撤掉另一条缺少调用标识的卡片 | 页面、权限和恢复地址按协议、主机、端口核对。审批回收按原请求或可匹配的调用标识执行。通知历史随通知清理，超大工具参数只提示在主窗口查看 |
-| CLI 在缓存命中前仍用 PowerShell 重绘图标。安装或移除快捷方式只检查文件名，可能改动其他应用的同名入口 | 缓存有效且图标齐备时直接复用。在同一组编译资产上各测 5 次，构建检查中位数从 671.7 ms 降至 4.3 ms，此耗时只覆盖构建检查。快捷方式按目标 EXE 判断归属，新安装使用 DSH Desk |
+| CLI 在缓存命中前仍用 PowerShell 重绘图标。安装或移除快捷方式只检查文件名，可能改动其他应用的同名入口 | 缓存有效且图标齐备时直接复用。在同一组编译资产上各测 5 次，构建检查中位数从 671.7 ms 降至 4.3 ms，此耗时只覆盖构建检查。快捷方式按目标 EXE 判断归属，新安装使用 DSH WebDesk |
 
 窗口与进程控制见 [MainWebWindow.cs](../native/MainWebWindow.cs) 和 [TrayAppContext.cs](../native/TrayAppContext.cs)。Windows 暂停隐藏页面属于尽力执行，页面可见时运行时会恢复渲染。[WebView2 的暂停与恢复](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.trysuspendasync)
 
@@ -63,4 +65,4 @@
 
 ## 复核方法
 
-在 Windows 上从仓库根目录执行 `npm test`。设置环境变量 `DSH_DESK_TEST_CLI` 为本机全局安装的 dsh 入口路径（`@deepseek-ai/dsh/lib/bin.js`），可加跑[真实服务联调](../test/real-service.mjs)和真实页面测量。原生用例读取已有的三个 WebView2 SDK DLL，在临时目录用系统 64 位 csc 编译，并检查明暗预览、隐藏与唤醒、连续两次释放、会话路由和存储。首次构建可使用 `node bin/dsh-desk.js build`。常规自动化使用本地测试页面。给 `DSH_DESK_MEASURE_URL` 指定一个临时 dsh-web 实例的就绪 URL，可附加真实页面采样。该 URL 含登录令牌，应仅传给本地测试进程。[原生测试](../test/native-build.test.mjs) · [窗口与内存探针](../test/NativeWindowProbe.cs)
+在 Windows 上从仓库根目录执行 `npm test`。设置环境变量 `DSH_WEBDESK_TEST_CLI` 为本机全局安装的 dsh 入口路径（`@deepseek-ai/dsh/lib/bin.js`），可加跑[真实服务联调](../test/real-service.mjs)和真实页面测量。原生用例读取已有的三个 WebView2 SDK DLL，在临时目录用系统 64 位 csc 编译，并检查明暗预览、隐藏与唤醒、连续两次释放、会话路由和存储。首次构建可使用 `node bin/dsh-webdesk.js build`。常规自动化使用本地测试页面。给 `DSH_WEBDESK_MEASURE_URL` 指定一个临时 dsh-web 实例的就绪 URL，可附加真实页面采样。该 URL 含登录令牌，应仅传给本地测试进程。[原生测试](../test/native-build.test.mjs) · [窗口与内存探针](../test/NativeWindowProbe.cs)

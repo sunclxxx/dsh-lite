@@ -22,16 +22,16 @@ const VALID_SUBCOMMANDS = new Set([
 ]);
 
 function printHelp() {
-  console.log(`dsh-desk - Lightweight Windows WebView2 tray shell for DeepSeek Harness
+  console.log(`dsh-webdesk - Lightweight Windows WebView2 tray shell for DeepSeek Harness
 
 Usage:
-  dsh-desk [start] [options]  Build (if needed) and launch the tray shell
-  dsh-desk build              Build or rebuild ~/.dsh/dsh-desk/DshDesk.exe
-  dsh-desk install-shortcuts  Create Start Menu & Windows Startup shortcuts
-  dsh-desk remove-shortcuts   Remove Start Menu, Startup, and Desktop shortcuts
-  dsh-desk status             Print runtime, shortcut, and settings status
-  dsh-desk release            Release the window and keep dsh running
-  dsh-desk stop               Stop the tray and only the service it started
+  dsh-webdesk [start] [options]  Build (if needed) and launch the tray shell
+  dsh-webdesk build              Build or rebuild ~/.dsh/dsh-webdesk/DshWebDesk.exe
+  dsh-webdesk install-shortcuts  Create Start Menu & Windows Startup shortcuts
+  dsh-webdesk remove-shortcuts   Remove Start Menu, Startup, and Desktop shortcuts
+  dsh-webdesk status             Print runtime, shortcut, and settings status
+  dsh-webdesk release            Release the window and keep dsh running
+  dsh-webdesk stop               Stop the tray and only the service it started
 
 Options:
   --no-open, --silent         Start in the tray without opening a WebView
@@ -43,7 +43,7 @@ Options:
 }
 
 function fail(message) {
-  console.error(`[dsh-desk] ${message}`);
+  console.error(`[dsh-webdesk] ${message}`);
   process.exit(1);
 }
 
@@ -51,7 +51,7 @@ function signalRunningTray(signalFlag, profileArgs = []) {
   const exePath = getTrayExePath();
   const actionWord = signalFlag === "--release" ? "release" : "stop";
   if (!fs.existsSync(exePath)) {
-    console.log(`dsh-desk executable not found; nothing to ${actionWord}.`);
+    console.log(`dsh-webdesk executable not found; nothing to ${actionWord}.`);
     return;
   }
   const res = spawnSync(exePath, [...profileArgs, signalFlag], {
@@ -60,17 +60,17 @@ function signalRunningTray(signalFlag, profileArgs = []) {
     encoding: "utf8"
   });
   if (res.error) {
-    fail(`Failed to ${actionWord} dsh-desk: ${res.error.message}`);
+    fail(`Failed to ${actionWord} dsh-webdesk: ${res.error.message}`);
   }
   if (res.status !== 0) {
     const detail = (res.stderr || res.stdout || "").trim();
     fail(
       detail
-        ? `dsh-desk ${signalFlag} exited with code ${res.status}: ${detail}`
-        : `dsh-desk ${signalFlag} exited with code ${res.status}`
+        ? `dsh-webdesk ${signalFlag} exited with code ${res.status}: ${detail}`
+        : `dsh-webdesk ${signalFlag} exited with code ${res.status}`
     );
   }
-  console.log(`Sent ${actionWord} signal to running dsh-desk.`);
+  console.log(`Sent ${actionWord} signal to running dsh-webdesk.`);
 }
 
 async function main() {
@@ -85,7 +85,7 @@ async function main() {
   if (args[0] && !args[0].startsWith("-")) {
     cmd = args[0];
     if (!VALID_SUBCOMMANDS.has(cmd)) {
-      fail(`Unknown command: "${cmd}". Run "dsh-desk --help" for usage.`);
+      fail(`Unknown command: "${cmd}". Run "dsh-webdesk --help" for usage.`);
     }
     restArgs = args.slice(1);
   }
@@ -115,7 +115,7 @@ async function main() {
     }
     const res = await ensureTrayExecutable({ force: true });
     if (res.pendingRestart) {
-      console.warn(`Compiled update staged (DshDesk.exe is currently running). Stop it first, then rebuild: ${res.exePath}`);
+      console.warn(`Compiled update staged (DshWebDesk.exe is currently running). Stop it first, then rebuild: ${res.exePath}`);
       process.exitCode = 2;
     } else {
       console.log(`Built tray shell: ${res.exePath}`);
@@ -177,7 +177,7 @@ async function main() {
       pendingProfile = val.trim();
       passArgs.push("--profile", pendingProfile);
     } else {
-      fail(`Unknown option or argument: ${a}. Run "dsh-desk --help" for usage.`);
+      fail(`Unknown option or argument: ${a}. Run "dsh-webdesk --help" for usage.`);
     }
   }
 
@@ -190,10 +190,10 @@ async function main() {
   }
 
   const res = await launchTrayProcess(passArgs);
-  console.log(`Launched dsh-desk (PID ${res.pid}): ${res.exePath}`);
+  console.log(`Launched dsh-webdesk (PID ${res.pid}): ${res.exePath}`);
 }
 
 main().catch((err) => {
-  console.error("[dsh-desk]", err instanceof Error ? err.message : String(err));
+  console.error("[dsh-webdesk]", err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

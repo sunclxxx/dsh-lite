@@ -5,12 +5,12 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     // Pure native WinForms 32px seamless top window frame (no bottom divider line,
     // adaptive top-left pixel-art logo only, flush top-right ─ □/❐ × caption buttons).
     // Keeps WebView2 content 100% untouched original dsh web.
-    internal sealed class DeskTitleBar : Control
+    internal sealed class WebDeskTitleBar : Control
     {
         private const int WM_NCHITTEST = 0x0084;
         private const int HTTRANSPARENT = -1;
@@ -33,7 +33,7 @@ namespace DshDesk
         private int _pressedBtn; // 0=none, 1=min, 2=max, 3=close
         private int _tooltipBtn;
 
-        public DeskTitleBar(
+        public WebDeskTitleBar(
             bool dark,
             Action onMinimize = null,
             Action onToggleMaximize = null,

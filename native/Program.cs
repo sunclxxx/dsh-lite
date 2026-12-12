@@ -6,16 +6,16 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     internal static class Program
     {
         private static string ResolveRuntimeDir()
         {
             var dshHome = Environment.GetEnvironmentVariable("DSH_HOME");
-            if (!string.IsNullOrWhiteSpace(dshHome)) return Path.Combine(dshHome.Trim(), "dsh-desk");
+            if (!string.IsNullOrWhiteSpace(dshHome)) return Path.Combine(dshHome.Trim(), "dsh-webdesk");
             var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return Path.Combine(userHome, ".dsh", "dsh-desk");
+            return Path.Combine(userHome, ".dsh", "dsh-webdesk");
         }
 
         private static void RenderVisualPreviews(string outDir)
@@ -36,7 +36,7 @@ namespace DshDesk
                     new TrayPopupItem { Kind = "action", IconKind = "exit", Label = "退出", IsDanger = true, Enabled = true }
                 };
 
-                using (var popup = new DeskTrayPopup(items, dark, 1.0f))
+                using (var popup = new WebDeskTrayPopup(items, dark, 1.0f))
                 using (var bmp = new Bitmap(popup.ClientSize.Width, popup.ClientSize.Height, PixelFormat.Format32bppArgb))
                 {
                     popup.RenderToBitmap(bmp, 3);
@@ -54,12 +54,12 @@ namespace DshDesk
                 try
                 {
                     using (var ico = NativeUi.LoadManagedIcon(appIcoPath, 32))
-                    using (var titleBar = new DeskTitleBar(dark, null, null, null, 1.0f, lockDpi: true, logoLight: logoL, logoDark: logoD, ownsLogos: false))
-                    using (var splash = new DeskSplashPanel(ico, appPng, dark, 1.0f, lockDpi: true, ownsPixelPng: false))
+                    using (var titleBar = new WebDeskTitleBar(dark, null, null, null, 1.0f, lockDpi: true, logoLight: logoL, logoDark: logoD, ownsLogos: false))
+                    using (var splash = new WebDeskSplashPanel(ico, appPng, dark, 1.0f, lockDpi: true, ownsPixelPng: false))
                     using (var bmp = new Bitmap(520, 300, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(bmp))
                     {
-                        int barH = DeskTitleBar.BaseHeight;
+                        int barH = WebDeskTitleBar.BaseHeight;
                         var pal = new NeutralPalette(dark);
                         g.Clear(pal.Canvas);
                         titleBar.RenderToGraphics(g, bmp.Width, 3);
@@ -131,16 +131,19 @@ namespace DshDesk
             Directory.CreateDirectory(runtimeDir);
 
             var settingsPath = Path.Combine(runtimeDir, "settings.json");
-            if (!File.Exists(settingsPath))
-                settingsPath = Path.Combine(Path.GetDirectoryName(runtimeDir), "dsh-lite", "settings.json");
+            foreach (var previous in new[] { "dsh-desk", "dsh-lite" })
+            {
+                if (File.Exists(settingsPath)) break;
+                settingsPath = Path.Combine(Path.GetDirectoryName(runtimeDir), previous, "settings.json");
+            }
             var settings = TraySettings.Load(settingsPath);
             if (TraySettings.IsValidProfile(profileOverride)) settings.profile = profileOverride.Trim();
 
             var instanceKey = TraySettings.GetInstanceKey(runtimeDir, settings.profile);
-            var mutexName = @"Local\DshDesk_Mutex_" + instanceKey;
-            var openEventName = @"Local\DshDesk_Open_" + instanceKey;
-            var stopEventName = @"Local\DshDesk_Stop_" + instanceKey;
-            var releaseEventName = @"Local\DshDesk_Release_" + instanceKey;
+            var mutexName = @"Local\DshWebDesk_Mutex_" + instanceKey;
+            var openEventName = @"Local\DshWebDesk_Open_" + instanceKey;
+            var stopEventName = @"Local\DshWebDesk_Stop_" + instanceKey;
+            var releaseEventName = @"Local\DshWebDesk_Release_" + instanceKey;
 
             bool createdNew;
             using (var mutex = new Mutex(true, mutexName, out createdNew))

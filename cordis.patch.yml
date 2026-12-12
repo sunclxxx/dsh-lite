@@ -1,7 +1,7 @@
-# dsh-desk bundle patch
+# dsh-webdesk bundle patch
 # Auto-mounts the host plugin and web settings UI when installed via:
-#   dsh plugin --profile web add github:sunclxxx/dsh-lite
+#   dsh plugin --profile web add github:sunclxxx/dsh-webdesk
 - insert:
-    - id: dsh-desk
-      name: 'dsh-desk'
-      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-desk' && e.options.id !== 'dsh-desk' && !e.disabled)"
+    - id: dsh-webdesk
+      name: 'dsh-webdesk'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-webdesk' && e.options.id !== 'dsh-webdesk' && !e.disabled)"

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const CLIENT_JS_PATH = path.join(REPO_ROOT, "lib", "client.js");
-const CLI_JS_PATH = path.join(REPO_ROOT, "bin", "dsh-desk.js");
+const CLI_JS_PATH = path.join(REPO_ROOT, "bin", "dsh-webdesk.js");
 
 function collectText(node) {
   if (node == null || typeof node === "boolean") return "";
@@ -207,7 +207,7 @@ function loadClientModule({
     window: {
       __ModuleLoader__: {
         load({ id, factory }) {
-          assert.equal(id, "dsh-desk");
+          assert.equal(id, "dsh-webdesk");
           loadedModule = factory((dep) => {
             assert.equal(dep, "react");
             return mockReact;
@@ -251,7 +251,7 @@ function loadClientModule({
 }
 
 describe("Client UI contract (lib/client.js)", () => {
-  it("registers settings.section & icon, uses only .dsh-desk-* CSS, reacts to theme/change & locale/change, and preserves system mode", async () => {
+  it("registers settings.section & icon, uses only .dsh-webdesk-* CSS, reacts to theme/change & locale/change, and preserves system mode", async () => {
     const env = loadClientModule({ docLang: "zh-CN", themeSource: "system", darkAttr: "true" });
     const eventHandlers = new Map();
     const registeredSlots = [];
@@ -287,13 +287,13 @@ describe("Client UI contract (lib/client.js)", () => {
     const iconSlot = registeredSlots.find((s) => s.meta.name === "settings.section.icon");
     const pageSlot = registeredSlots.find((s) => s.meta.name === "settings.section");
     assert.ok(iconSlot && pageSlot);
-    assert.equal(iconSlot.meta.id, "dsh-desk");
-    assert.equal(pageSlot.meta.id, "dsh-desk");
+    assert.equal(iconSlot.meta.id, "dsh-webdesk");
+    assert.equal(pageSlot.meta.id, "dsh-webdesk");
     assert.equal(pageSlot.meta.order, 85);
     assert.equal(pageSlot.meta.label(), "托盘与提醒");
 
     // Verify system theme preservation (never overwrites "system" with bare resolvedDark)
-    const themePosts = env.fetchCalls.filter((c) => c.url === "/dsh-desk/api/theme");
+    const themePosts = env.fetchCalls.filter((c) => c.url === "/dsh-webdesk/api/theme");
     assert.ok(themePosts.length >= 1);
     for (const post of themePosts) {
       assert.equal(post.body.mode, "system");
@@ -306,23 +306,23 @@ describe("Client UI contract (lib/client.js)", () => {
     eventHandlers.get("theme/change")({ preference: "system", active: { colorScheme: "dark" } });
     assert.equal(env.fetchCalls.at(-1).body.mode, "system");
 
-    // Render settings section and verify CSS injection & .dsh-desk-* prefix compliance
+    // Render settings section and verify CSS injection & .dsh-webdesk-* prefix compliance
     const treeZh = await env.renderComponent(pageSlot.component);
-    const styleEl = env.headChildren.find((el) => el.id === "dsh-desk-style");
-    assert.ok(styleEl, "Expected #dsh-desk-style element injected into document.head");
+    const styleEl = env.headChildren.find((el) => el.id === "dsh-webdesk-style");
+    assert.ok(styleEl, "Expected #dsh-webdesk-style element injected into document.head");
     const legacyPrefix = ["cd", "x-"].join("");
     assert.equal(styleEl.textContent.toLowerCase().includes(legacyPrefix), false);
-    assert.match(styleEl.textContent, /\.dsh-desk-wrap/);
-    assert.match(styleEl.textContent, /--dsh-desk-ink/);
+    assert.match(styleEl.textContent, /\.dsh-webdesk-wrap/);
+    assert.match(styleEl.textContent, /--dsh-webdesk-ink/);
     assert.match(styleEl.textContent, /:not\(\[data-ds-dark-theme="false"\]\):not\(\[data-ds-dark-theme="0"\]\)/);
 
     const classNames = collectClassNames(treeZh);
     assert.ok(classNames.length > 0);
     for (const cls of classNames) {
-      assert.ok(cls.startsWith("dsh-desk-"), `Unexpected non-prefixed class: ${cls}`);
+      assert.ok(cls.startsWith("dsh-webdesk-"), `Unexpected non-prefixed class: ${cls}`);
     }
-    const decorativeDots = findNodes(treeZh, (n) => String(n.props?.className || "").includes("dsh-desk-dot"));
-    const decorativeThumbs = findNodes(treeZh, (n) => String(n.props?.className || "").includes("dsh-desk-switch-thumb"));
+    const decorativeDots = findNodes(treeZh, (n) => String(n.props?.className || "").includes("dsh-webdesk-dot"));
+    const decorativeThumbs = findNodes(treeZh, (n) => String(n.props?.className || "").includes("dsh-webdesk-switch-thumb"));
     assert.ok(decorativeDots.length > 0 && decorativeThumbs.length > 0);
     for (const dec of [...decorativeDots, ...decorativeThumbs]) {
       assert.equal(dec.props["aria-hidden"], "true");
@@ -356,12 +356,12 @@ describe("Client UI contract (lib/client.js)", () => {
     // Selecting "always" posts { silentStart: "always" } without touching startup shortcut
     const alwaysRadio = silentRadiosZh.find((n) => n.props["data-value"] === "always");
     await alwaysRadio.props.onClick();
-    const lastSettingsPost = env.fetchCalls.filter((c) => c.url === "/dsh-desk/api/settings").at(-1);
+    const lastSettingsPost = env.fetchCalls.filter((c) => c.url === "/dsh-webdesk/api/settings").at(-1);
     assert.deepEqual(lastSettingsPost.body, { silentStart: "always" });
 
     // Trigger locale/change -> label updates and in-place mounted component re-renders to English
     eventHandlers.get("locale/change")({ active: "en-US" });
-    assert.equal(pageSlot.meta.label(), "DSH Desk");
+    assert.equal(pageSlot.meta.label(), "DSH WebDesk");
     const treeEn = await env.renderComponent(pageSlot.component, { reset: false });
     assert.match(collectText(treeEn), /Memory & Window/);
     assert.match(collectText(treeEn), /Launch at login/);
@@ -395,7 +395,7 @@ describe("Client UI contract (lib/client.js)", () => {
       }
     };
     env.loadedModule.apply(minimalCtx);
-    const themePosts = env.fetchCalls.filter((c) => c.url === "/dsh-desk/api/theme");
+    const themePosts = env.fetchCalls.filter((c) => c.url === "/dsh-webdesk/api/theme");
     assert.equal(themePosts.length, 1);
     assert.deepEqual(themePosts[0].body, { resolvedDark: false });
 
@@ -436,10 +436,10 @@ describe("Client UI contract (lib/client.js)", () => {
     env.loadedModule.apply(minimalCtx);
     const pageSlot = registeredSlots.find((s) => s.meta.name === "settings.section");
     assert.ok(pageSlot);
-    assert.equal(pageSlot.meta.label(), "DSH Desk");
+    assert.equal(pageSlot.meta.label(), "DSH WebDesk");
 
     // dsThemeSource="system" sends { mode: "system" }, not { resolvedDark: false }
-    const themePosts = env.fetchCalls.filter((c) => c.url === "/dsh-desk/api/theme");
+    const themePosts = env.fetchCalls.filter((c) => c.url === "/dsh-webdesk/api/theme");
     assert.equal(themePosts.length, 1);
     assert.deepEqual(themePosts[0].body, { mode: "system" });
 
@@ -448,11 +448,11 @@ describe("Client UI contract (lib/client.js)", () => {
   });
 });
 
-describe("CLI UX (bin/dsh-desk.js)", () => {
+describe("CLI UX (bin/dsh-webdesk.js)", () => {
   let tmpCliHome;
 
   beforeEach(() => {
-    tmpCliHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-cli-test-"));
+    tmpCliHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-cli-test-"));
   });
 
   afterEach(() => {
@@ -524,7 +524,7 @@ describe("CLI UX (bin/dsh-desk.js)", () => {
       const res = runCli(args);
       assert.equal(res.exitCode, 1, `Expected exit 1 for args: ${args.join(" ")}`);
       assert.match(res.stderr, /--profile/);
-      assert.equal(fs.existsSync(path.join(tmpCliHome, "dsh-desk", "settings.json")), false);
+      assert.equal(fs.existsSync(path.join(tmpCliHome, "dsh-webdesk", "settings.json")), false);
     }
   });
 

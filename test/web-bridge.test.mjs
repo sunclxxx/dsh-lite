@@ -17,10 +17,10 @@ it("offers the desktop connection only for local web profiles", () => {
 
 it("rejects an invalid key, rotates the decision secret and keeps login URLs out of the descriptor",
   { skip: process.platform !== "win32", timeout: 10000 }, async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-bridge-"));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-bridge-"));
     const saved = process.env.DSH_HOME;
     process.env.DSH_HOME = home;
-    const file = path.join(home, "dsh-desk", "bridge-web-3080.json");
+    const file = path.join(home, "dsh-webdesk", "bridge-web-3080.json");
     const origin = "http://127.0.0.1:3080";
     const url = origin + "/?token=test-only";
     const secrets = [];

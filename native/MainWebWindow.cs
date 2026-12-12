@@ -8,7 +8,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     internal sealed class MainWebWindow : Form
     {
@@ -53,9 +53,9 @@ namespace DshDesk
 
         private System.Windows.Forms.Timer _revealFallbackTimer;
         private System.Windows.Forms.Timer _bgLowMemTimer;
-        private DeskTitleBar _titleBar;
+        private WebDeskTitleBar _titleBar;
         private WebView2 _webView;
-        private DeskSplashPanel _splash;
+        private WebDeskSplashPanel _splash;
         private bool _lowMemoryTargetActive;
         private IntPtr _hSmallIcon;
         private IntPtr _hBigIcon;
@@ -120,7 +120,7 @@ namespace DshDesk
             int defH = Math.Max(minH, Math.Min(outerDef.Height, maxAllowedH));
 
             AutoScaleMode = AutoScaleMode.None;
-            Text = "DSH Desk";
+            Text = "DSH WebDesk";
             if (icon != null) Icon = icon;
             MinimumSize = new Size(minW, minH);
             WindowState = FormWindowState.Normal;
@@ -138,7 +138,7 @@ namespace DshDesk
             var logoLight = !string.IsNullOrEmpty(logoDir) ? TryLoadBitmapUnlocked(Path.Combine(logoDir, "logo-light.png")) : null;
             var logoDark = !string.IsNullOrEmpty(logoDir) ? TryLoadBitmapUnlocked(Path.Combine(logoDir, "logo-dark.png")) : null;
 
-            _titleBar = new DeskTitleBar(
+            _titleBar = new WebDeskTitleBar(
                 _currentDark,
                 () => { WindowState = FormWindowState.Minimized; },
                 ToggleMaximizeState,
@@ -149,7 +149,7 @@ namespace DshDesk
                 logoDark: logoDark,
                 ownsLogos: true);
 
-            _splash = new DeskSplashPanel(
+            _splash = new WebDeskSplashPanel(
                 icon,
                 pixelAppPng,
                 _currentDark,
@@ -360,7 +360,7 @@ namespace DshDesk
             if (m.Msg == WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                if (m.Result == (IntPtr)1) // HTCLIENT (passed through via HTTRANSPARENT from DeskTitleBar / DeskSplashPanel)
+                if (m.Result == (IntPtr)1) // HTCLIENT (passed through via HTTRANSPARENT from WebDeskTitleBar / WebDeskSplashPanel)
                 {
                     long lp = m.LParam.ToInt64();
                     var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
@@ -562,7 +562,7 @@ namespace DshDesk
                     if (!IsDisposed)
                     {
                         var title = core.DocumentTitle;
-                        Text = string.IsNullOrWhiteSpace(title) ? "DSH Desk" : title;
+                        Text = string.IsNullOrWhiteSpace(title) ? "DSH WebDesk" : title;
                     }
                 };
 

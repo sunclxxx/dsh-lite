@@ -10,7 +10,7 @@ using Microsoft.Win32;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
 
-namespace DshDesk
+namespace DshWebDesk
 {
     [StructLayout(LayoutKind.Sequential)]
     public struct NOTIFICATION_USER_INPUT_DATA
@@ -94,7 +94,7 @@ namespace DshDesk
         private readonly string AppUserModelId;
         private readonly Guid ActivatorClsid;
         private readonly string _profile;
-        private const string ToastGroup = "dsh-desk";
+        private const string ToastGroup = "dsh-webdesk";
         private const int MaxHandledHistory = 256;
         private const int MaxActiveToasts = 128;
 
@@ -132,6 +132,7 @@ namespace DshDesk
             Action<string, string, ToolTipIcon> fallbackBalloon)
         {
             _profile = profile;
+            // Match the stable shortcut AUMID so existing Windows preferences continue to apply.
             AppUserModelId = "DeepSeekHarness.Desk" + (instanceKey == "web" ? "" : "." + instanceKey);
             ActivatorClsid = instanceKey == "web" ? new Guid("D6F2D7A3-7203-44C2-A466-4203F6B54113") : new Guid(instanceKey);
             _appPngPath = Path.Combine(runtimeDir, "app-256.png");
@@ -154,7 +155,7 @@ namespace DshDesk
                 {
                     if (key != null)
                     {
-                        key.SetValue("DisplayName", _profile == "web" ? "DSH Desk" : "DSH Desk · " + _profile);
+                        key.SetValue("DisplayName", _profile == "web" ? "DSH WebDesk" : "DSH WebDesk · " + _profile);
                         key.SetValue("IconBackgroundColor", "0");
                         key.SetValue("CustomActivator", clsidBrace);
                         key.SetValue("ShowInSettings", 1, RegistryValueKind.DWord);
@@ -220,7 +221,7 @@ namespace DshDesk
         public void ShowToast(TrayNotifyPayload payload, bool playSound, int durationSec = 8)
         {
             var kind = (payload.kind ?? "info").ToLowerInvariant();
-            string title = string.IsNullOrWhiteSpace(payload.title) ? "DSH Desk" : payload.title.Trim();
+            string title = string.IsNullOrWhiteSpace(payload.title) ? "DSH WebDesk" : payload.title.Trim();
             string badge = (payload.badge ?? "").Trim();
             string headline = string.IsNullOrEmpty(badge) ? title : (title + " · " + badge);
             string body = string.IsNullOrWhiteSpace(payload.body) ? "点击查看详情" : payload.body.Trim();

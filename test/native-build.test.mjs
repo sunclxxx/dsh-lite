@@ -38,33 +38,40 @@ describe("Runtime builder exports & source fingerprint", () => {
 
 describe("Windows shortcut ownership", { skip: process.platform !== "win32" }, () => {
   it("recognizes legacy tray links and preserves links owned by another application", () => {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-links-"));
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-links-"));
     try {
       const script = [
         "$ErrorActionPreference = 'Stop'",
         "$ProgressPreference = 'SilentlyContinue'",
-        ". $env:DSH_DESK_LINK_HELPER",
-        "$folder = $env:DSH_DESK_LINK_TEST",
-        "$exe = Join-Path $folder 'dsh-desk/DshDesk.exe'",
+        ". $env:DSH_WEBDESK_LINK_HELPER",
+        "$folder = $env:DSH_WEBDESK_LINK_TEST",
+        "$exe = Join-Path $folder 'dsh-webdesk/DshWebDesk.exe'",
         "$shell = New-Object -ComObject WScript.Shell",
         "$other = Join-Path $folder 'DeepSeek Harness.lnk'",
         "$link = $shell.CreateShortcut($other)",
         "$link.TargetPath = $env:ComSpec",
         "$link.Save()",
-        "$links = Get-DshDeskLinks $folder $exe $shell $true",
-        "if ($links.Owned.Count -or (Get-DshDeskWritableLink $links) -eq $other) { throw 'Foreign link was claimed' }",
+        "$links = Get-DshWebDeskLinks $folder $exe $shell $true",
+        "if ($links.Owned.Count -or (Get-DshWebDeskWritableLink $links) -eq $other) { throw 'Foreign link was claimed' }",
         "$legacy = Join-Path $folder 'DeepSeek Harness (托盘自启).lnk'",
         "$link = $shell.CreateShortcut($legacy)",
         "$link.TargetPath = Join-Path $folder 'dsh-lite/DshLite.exe'",
         "$link.Save()",
-        "$links = Get-DshDeskLinks $folder $exe $shell $true",
-        "if ($links.Owned -notcontains $legacy -or (Get-DshDeskWritableLink $links) -ne (Join-Path $folder 'DSH Desk.lnk')) { throw 'Legacy link migration failed' }",
-        "Remove-DshDeskOwnedLinks $links $null",
+        "$links = Get-DshWebDeskLinks $folder $exe $shell $true",
+        "if ($links.Owned -notcontains $legacy -or (Get-DshWebDeskWritableLink $links) -ne (Join-Path $folder 'DSH WebDesk.lnk')) { throw 'Legacy link migration failed' }",
+        "$desk = Join-Path $folder 'DSH Desk.lnk'",
+        "$link = $shell.CreateShortcut($desk)",
+        "$link.TargetPath = Join-Path $folder 'dsh-desk/DshDesk.exe'",
+        "$link.Save()",
+        "$links = Get-DshWebDeskLinks $folder $exe $shell $true",
+        "if ($links.Owned -notcontains $desk -or $links.Owned.Count -ne 2) { throw 'Previous Desk link was missed' }",
+        "Remove-DshWebDeskOwnedLinks $links $null",
+        "if (Test-Path -LiteralPath $desk) { throw 'Previous Desk shortcut was not retired' }",
         "if ((Test-Path -LiteralPath $legacy) -or !(Test-Path -LiteralPath $other)) { throw 'Wrong link removed' }"
       ].join("\n");
       execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
         "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
-        env: { ...process.env, DSH_DESK_LINK_HELPER: path.join(REPO_ROOT, "lib", "shortcut-paths.ps1"), DSH_DESK_LINK_TEST: folder },
+        env: { ...process.env, DSH_WEBDESK_LINK_HELPER: path.join(REPO_ROOT, "lib", "shortcut-paths.ps1"), DSH_WEBDESK_LINK_TEST: folder },
         windowsHide: true, timeout: 15000
       });
     } finally {
@@ -96,16 +103,16 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
     ];
     const missingDll = requiredDlls.find((dll) => !fs.existsSync(path.join(defaultRuntimeDir, dll)));
     if (missingDll) {
-      t.skip(`Missing ${missingDll} in ${defaultRuntimeDir} — run "node bin/dsh-desk.js build" first`);
+      t.skip(`Missing ${missingDll} in ${defaultRuntimeDir} — run "node bin/dsh-webdesk.js build" first`);
       return;
     }
 
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-desk-native-test-"));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-webdesk-native-test-"));
     try {
-      const tmpExe = path.join(tmpDir, "DshDesk.exe");
+      const tmpExe = path.join(tmpDir, "DshWebDesk.exe");
       const previewDir = path.join(tmpDir, "previews");
       const tmpDshHome = path.join(tmpDir, "dsh-home");
-      const tmpRuntimeDir = path.join(tmpDshHome, "dsh-desk");
+      const tmpRuntimeDir = path.join(tmpDshHome, "dsh-webdesk");
       fs.mkdirSync(tmpRuntimeDir, { recursive: true });
 
       for (const dll of requiredDlls) {
@@ -167,17 +174,17 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
 
       const probeExe = path.join(tmpDir, "WindowProbe.exe");
       const probeArgs = cscArgs.filter(arg => !arg.startsWith("/out:"));
-      execFileSync(cscPath, ["/main:DshDesk.NativeWindowProbe", "/out:" + probeExe, ...probeArgs,
+      execFileSync(cscPath, ["/main:DshWebDesk.NativeWindowProbe", "/out:" + probeExe, ...probeArgs,
         path.join(__dirname, "NativeWindowProbe.cs")], { windowsHide: true, encoding: "utf8" });
 
       const runProbe = async (url, dataFolder, extraArgs = []) => {
         const { stdout } = await promisify(execFile)(probeExe, [path.join(tmpDir, dataFolder), ...extraArgs], {
-          env: { ...process.env, DSH_DESK_PROBE_URL: url }, windowsHide: true, timeout: 90000
+          env: { ...process.env, DSH_WEBDESK_PROBE_URL: url }, windowsHide: true, timeout: 90000
         });
         t.diagnostic(stdout.trim());
       };
 
-      if (process.env.DSH_DESK_TEST_CLI) {
+      if (process.env.DSH_WEBDESK_TEST_CLI) {
         await t.test("reuses a terminal server and stops only the backend it owns", async (t) => {
           const { testServices } = await import("./real-service.mjs");
           // Keep test COM registration out of the user's Windows profile.
@@ -188,7 +195,7 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
           fs.writeFileSync(stub, source.replace("InitializeRegistration();", ""));
           execFileSync(cscPath, cscArgs.map(a => a === toastPath ? stub : a), { windowsHide: true });
           await testServices(t, { root: REPO_ROOT, home: tmpDshHome, exe: tmpExe,
-            cli: process.env.DSH_DESK_TEST_CLI,
+            cli: process.env.DSH_WEBDESK_TEST_CLI,
             measure: address => runProbe(address, "real-user-data", ["measure"]) });
         });
       }
@@ -201,8 +208,8 @@ describe("Native C# build and Windows lifecycle", { skip: process.platform !== "
         await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
         try {
           await runProbe("http://127.0.0.1:" + server.address().port, "fixture-user-data");
-          if (process.env.DSH_DESK_MEASURE_URL)
-            await runProbe(process.env.DSH_DESK_MEASURE_URL, "measurement-user-data", ["measure"]);
+          if (process.env.DSH_WEBDESK_MEASURE_URL)
+            await runProbe(process.env.DSH_WEBDESK_MEASURE_URL, "measurement-user-data", ["measure"]);
         } finally {
           await new Promise(resolve => server.close(resolve));
         }
